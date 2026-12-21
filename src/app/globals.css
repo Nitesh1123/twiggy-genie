@@ -1,0 +1,291 @@
+@import "tailwindcss" source("../");
+
+@theme {
+  --color-ma-paper: #faf7f2;
+  --color-ma-surface: #ffffff;
+  --color-ma-tint: #fff4eb;
+  --color-ma-ink: #1c1917;
+  --color-ma-muted: #645e57;
+  --color-ma-border: #e7e1d8;
+  --color-ma-primary: #c8431a;
+  --color-ma-primary-hover: #a43412;
+  --color-ma-cardamom: #1f6b48;
+  --color-ma-cardamom-tint: #ecf7f1;
+  --color-ma-turmeric: #b7720b;
+  --color-ma-turmeric-ink: #8a5306;
+  --color-ma-turmeric-tint: #fef6e6;
+  --color-ma-error: #b42318;
+  --color-ma-error-tint: #fef3f2;
+  --font-sans: "DM Sans Variable", system-ui, -apple-system, sans-serif;
+  --font-display: "Fraunces Variable", Georgia, serif;
+}
+
+:root {
+  /* Masala Atelier core tokens — WCAG AA verified */
+  --ma-paper: #faf7f2;
+  --ma-surface: #ffffff;
+  --ma-tint: #fff4eb;
+  --ma-ink: #1c1917;
+  --ma-muted: #645e57;
+  --ma-border: #e7e1d8;
+  --ma-primary: #c8431a;
+  --ma-primary-hover: #a43412;
+  --ma-cardamom: #1f6b48;
+  --ma-cardamom-tint: #ecf7f1;
+  --ma-turmeric: #b7720b;
+  --ma-turmeric-ink: #8a5306;
+  --ma-turmeric-tint: #fef6e6;
+  --ma-error: #b42318;
+  --ma-error-tint: #fef3f2;
+  --ma-focus: #1d4ed8;
+  --ma-font: "DM Sans Variable", system-ui, -apple-system, sans-serif;
+  --ma-display: "Fraunces Variable", Georgia, serif;
+  --ma-shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.05);
+  --ma-shadow-card:
+    0 6px 20px rgba(45, 31, 18, 0.045), 0 1px 3px rgba(45, 31, 18, 0.04);
+  --ma-radius-card: 22px;
+  --ma-radius-control: 12px;
+}
+
+body {
+  background: var(--ma-paper);
+  color: var(--ma-ink);
+  font-family: var(--ma-font);
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-x: clip;
+}
+
+/* Global accessible focus & motion baseline */
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible,
+.ma-diet-card:has(:focus-visible) {
+  outline: 3px solid var(--ma-focus);
+  outline-offset: 2px;
+}
+
+button:not(:disabled),
+a,
+input[type="range"] {
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Shared tabular numeral utility for INR prices, totals & ETAs */
+.ma-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.ma-display {
+  font-family: var(--ma-display);
+}
+
+@layer components {
+  /* Preserved compatibility classes used by Codex-owned server routes (profile/page.tsx, auth/confirm/page.tsx) */
+  .wrap {
+    width: min(1160px, 92%);
+    margin-inline: auto;
+  }
+
+  .panel {
+    background: var(--ma-surface);
+    border: 1px solid var(--ma-border);
+    box-shadow: var(--ma-shadow-card);
+    border-radius: var(--ma-radius-card);
+    padding: 28px;
+    min-width: 0;
+  }
+
+  .login {
+    max-width: 480px;
+    padding: 40px 0 64px;
+  }
+
+  .login .panel {
+    margin-top: 20px;
+  }
+
+  .login h1 {
+    font-family: var(--ma-display);
+    font-size: clamp(1.75rem, 3vw, 2.125rem);
+    font-weight: 650;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    color: var(--ma-ink);
+  }
+
+  .primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 48px;
+    padding: 12px 18px;
+    border-radius: var(--ma-radius-control);
+    background: var(--ma-primary);
+    color: #ffffff;
+    font-size: 1rem;
+    font-weight: 650;
+    transition:
+      background-color 0.16s ease,
+      box-shadow 0.16s ease,
+      transform 0.12s ease;
+  }
+
+  .primary:hover:not(:disabled) {
+    background: var(--ma-primary-hover);
+  }
+
+  .primary:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  /* Scoped Masala Atelier form controls & interactive elements */
+  .ma-field {
+    display: block;
+    width: 100%;
+    min-height: 46px;
+    padding: 11px 14px;
+    border: 1px solid #dcd5ca;
+    border-radius: var(--ma-radius-control);
+    background: var(--ma-surface);
+    color: var(--ma-ink);
+    font-size: 0.95rem;
+    transition:
+      border-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .ma-field::placeholder {
+    color: #7c756d;
+  }
+
+  .ma-field:hover:not(:disabled) {
+    border-color: #c7bdb0;
+  }
+
+  .ma-field:focus {
+    border-color: var(--ma-primary);
+  }
+
+  .ma-field[aria-invalid="true"] {
+    border-color: var(--ma-error);
+    background: #fffafa;
+  }
+
+  @media (max-width: 640px) {
+    .wrap {
+      width: min(1160px, 93%);
+    }
+
+    .panel {
+      padding: 20px 16px;
+      border-radius: 18px;
+    }
+
+    .ma-field {
+      font-size: 16px; /* Prevent iOS auto-zoom on input focus */
+    }
+  }
+}
+
+/* Styled top-level alert banner (covers Codex-owned profile/page.tsx logout=failed alert) */
+body > p[role="alert"] {
+  background: var(--ma-error-tint);
+  color: var(--ma-error);
+  border-bottom: 1px solid #f7c7c2;
+  padding: 12px 20px;
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.ma-slider {
+  display: block;
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border-radius: 999px;
+  background: linear-gradient(var(--ma-primary), var(--ma-primary)) no-repeat
+    #eae3d8;
+  accent-color: var(--ma-primary);
+}
+
+.ma-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 3px solid #ffffff;
+  background: var(--ma-primary);
+  box-shadow:
+    0 2px 6px rgba(45, 31, 18, 0.25),
+    0 0 0 1px rgba(200, 67, 26, 0.25);
+}
+
+.ma-slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 3px solid #ffffff;
+  background: var(--ma-primary);
+  box-shadow:
+    0 2px 6px rgba(45, 31, 18, 0.25),
+    0 0 0 1px rgba(200, 67, 26, 0.25);
+}
+
+/* Sample menu sprite thumbnail (preserves public/samples.webp 3x2 grid) */
+.ma-sample-photo {
+  background-image: url("/samples.webp");
+  background-size: 300% 200%;
+  background-repeat: no-repeat;
+}
+
+/* Scoped Masala Atelier native dialog */
+dialog.ma-dialog {
+  margin: auto;
+  width: min(92vw, 480px);
+  padding: 0;
+  border: 1px solid var(--ma-border);
+  border-radius: var(--ma-radius-card);
+  background: var(--ma-surface);
+  color: var(--ma-ink);
+  box-shadow: 0 24px 60px rgba(28, 25, 23, 0.2);
+}
+
+dialog.ma-dialog::backdrop {
+  background: rgba(28, 25, 23, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+/* Diet indicator color tokens */
+.ma-kind-veg,
+.ma-kind-jain {
+  --ma-kind: var(--ma-cardamom);
+}
+
+.ma-kind-egg,
+.ma-kind-eggetarian {
+  --ma-kind: var(--ma-turmeric);
+}
+
+.ma-kind-meat,
+.ma-kind-nonveg {
+  --ma-kind: var(--ma-error);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

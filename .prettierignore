@@ -1,0 +1,6 @@
+next-env.d.ts
+.next/
+.tools/
+.codex/
+.agents/
+node_modules/

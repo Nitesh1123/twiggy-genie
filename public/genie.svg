@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 144" fill="none">
+  <!-- Soft parchment halo -->
+  <ellipse cx="182" cy="126" rx="118" ry="12" fill="#F2E7DA" />
+  <circle cx="182" cy="76" r="56" fill="#FFF4EB" />
+
+  <!-- Subtle aroma ribbon -->
+  <path
+    d="M78 96C100 72 114 66 136 74"
+    stroke="#E3C3A3"
+    stroke-width="2"
+    stroke-dasharray="4 5"
+    stroke-linecap="round"
+  />
+  <path
+    d="M234 62C258 50 278 58 294 82"
+    stroke="#E3C3A3"
+    stroke-width="2"
+    stroke-dasharray="4 5"
+    stroke-linecap="round"
+  />
+
+  <!-- Rising genie aroma streams -->
+  <path
+    d="M164 56C160 46 168 38 164 28"
+    stroke="#B7720B"
+    stroke-width="2.2"
+    stroke-linecap="round"
+  />
+  <path
+    d="M198 54C202 44 195 36 200 26"
+    stroke="#C8431A"
+    stroke-width="2.2"
+    stroke-linecap="round"
+  />
+
+  <!-- Central Genie Spark -->
+  <path
+    d="M182 10L185.6 20.4L196 24L185.6 27.6L182 38L178.4 27.6L168 24L178.4 20.4L182 10Z"
+    fill="#C8431A"
+  />
+  <path
+    d="M242 22L244 27.5L249.5 29.5L244 31.5L242 37L240 31.5L234.5 29.5L240 27.5L242 22Z"
+    fill="#B7720B"
+  />
+  <path
+    d="M114 34L115.6 38.4L120 40L115.6 41.6L114 46L112.4 41.6L108 40L112.4 38.4L114 34Z"
+    fill="#C8431A"
+    fill-opacity="0.7"
+  />
+
+  <!-- Cardamom / Curry Leaf Botanical Left -->
+  <path
+    d="M108 104C94 98 88 86 92 76C104 76 116 86 118 100"
+    fill="#1F6B48"
+  />
+  <path
+    d="M96 81C103 87 109 94 114 102"
+    stroke="#ECF7F1"
+    stroke-width="1.6"
+    stroke-linecap="round"
+  />
+  <path
+    d="M120 112C108 111 99 104 97 96C106 94 116 99 122 109"
+    fill="#2B865C"
+  />
+
+  <!-- Whole Star Anise / Spice Dot Right -->
+  <circle cx="264" cy="96" r="10" fill="#FEF6E6" stroke="#B7720B" stroke-width="1.6" />
+  <circle cx="264" cy="96" r="3.5" fill="#B7720B" />
+  <circle cx="288" cy="108" r="4" fill="#C8431A" fill-opacity="0.85" />
+  <circle cx="80" cy="112" r="3.5" fill="#B7720B" fill-opacity="0.7" />
+
+  <!-- Handi Side Handles -->
+  <path
+    d="M134 78C124 78 119 84 119 91C119 98 125 103 134 103"
+    stroke="#8A5306"
+    stroke-width="3.6"
+    stroke-linecap="round"
+  />
+  <path
+    d="M230 78C240 78 245 84 245 91C245 98 239 103 230 103"
+    stroke="#8A5306"
+    stroke-width="3.6"
+    stroke-linecap="round"
+  />
+
+  <!-- Brass Handi Body -->
+  <path
+    d="M140 72H224C236 82 238 100 227 112C216 123 200 127 182 127C164 127 148 123 137 112C126 100 128 82 140 72Z"
+    fill="#C8431A"
+  />
+  <!-- Hammered Copper/Brass Lower Belly Band -->
+  <path
+    d="M136 96C150 103 166 106 182 106C198 106 214 103 228 96C226 105 220 113 211 118C202 123 192 125 182 125C172 125 162 123 153 118C144 113 138 105 136 96Z"
+    fill="#A43412"
+  />
+  <!-- Brass Rim Collar -->
+  <rect x="137" y="64" width="90" height="10" rx="5" fill="#D9942A" />
+  <rect x="145" y="66.5" width="44" height="3" rx="1.5" fill="#FBE1A8" />
+
+  <!-- Domed Cloche Lid Slightly Lifted -->
+  <path
+    d="M147 61C151 49 165 44 182 44C199 44 213 49 217 61H147Z"
+    fill="#1C1917"
+  />
+  <circle cx="182" cy="42" r="4.5" fill="#D9942A" />
+  <path
+    d="M159 56C165 50.5 173 48.5 182 48.5"
+    stroke="#FAF7F2"
+    stroke-opacity="0.35"
+    stroke-width="2"
+    stroke-linecap="round"
+  />
+
+  <!-- Specular highlight on handi -->
+  <path
+    d="M148 83C146 89 147 95 151 101"
+    stroke="#FFF4EB"
+    stroke-opacity="0.45"
+    stroke-width="2.6"
+    stroke-linecap="round"
+  />
+</svg>
