@@ -81,7 +81,9 @@ export function Onboarding({
 }) {
   const raw = useSyncExternalStore(subscribe, guestDraft, () => null);
   const [edited, setForm] = useState<Profile>();
-  const form = edited ?? saved ?? (!account ? readDraft(raw) : null) ?? initial;
+  // A guest draft can seed first-time setup, but only Save profile can persist it.
+  const draft = saved ? undefined : readDraft(raw);
+  const form = edited ?? saved ?? draft ?? initial;
 
   // Keeps empty/in-progress numeric typing smooth without silently clamping values > ₹2,000.
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
@@ -169,8 +171,19 @@ export function Onboarding({
     startTransition(async () => {
       try {
         const error = await saveProfile(validation.data);
-        if (!error) setBudgetDraft(null);
-        setStatus(error ?? "Profile saved.");
+        if (error) return setStatus(error);
+        setBudgetDraft(null);
+        if (draft && guestDraft() === raw) {
+          try {
+            sessionStorage.removeItem(storageKey);
+          } catch {
+            setStatus(
+              "Profile saved. Couldn’t clear the guest draft in this tab.",
+            );
+            return;
+          }
+        }
+        setStatus("Profile saved.");
       } catch {
         setStatus("Couldn’t reach the server. Please try again.");
       }
@@ -188,6 +201,14 @@ export function Onboarding({
         account={account}
         signOutAction={signOut}
         onOpenHelp={() => help.current?.showModal()}
+        navItems={
+          account
+            ? [
+                { label: "Order", href: "/order" },
+                { label: "Preferences", href: "/profile", active: true },
+              ]
+            : undefined
+        }
         statusLabel={
           account ? "Private account · Synced" : "Guest mode · This tab only"
         }
@@ -225,8 +246,9 @@ export function Onboarding({
           </p>
           <p className="text-sm leading-relaxed text-[var(--ma-muted)]">
             Your city and address prepare your delivery profile. They don’t
-            change the sample menu. Live ordering and AI chat are under active
-            development.
+            change the sample menu. Sign in and open Order with Genie to search
+            real menus, build a cart, and confirm orders using these saved
+            rules.
           </p>
           <p className="rounded-xl border border-[var(--ma-border)] bg-[var(--ma-paper)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--ma-muted)]">
             {account
@@ -658,7 +680,9 @@ export function Onboarding({
                     (!account
                       ? "Guest mode · Saved in this browser tab only."
                       : !saved
-                        ? "Save to create your private delivery profile."
+                        ? draft && !edited
+                          ? "Review this tab’s guest preferences before saving your profile."
+                          : "Save to create your private delivery profile."
                         : "Saved preferences are private to your account.")}
                 </p>
               </div>

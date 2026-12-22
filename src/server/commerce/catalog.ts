@@ -127,18 +127,19 @@ function list(s: State, r: Place, f: Input<"search">) {
   return { restaurant, items };
 }
 export function search(s: State, f: Input<"search">): Search {
+  const menus = s.places
+    .filter(
+      (r) =>
+        normalize(r.city) === normalize(s.profile.city) &&
+        (!f.cuisine || normalize(r.cuisine).includes(normalize(f.cuisine))) &&
+        (!f.openOnly || r.open) &&
+        (f.minRating === undefined || (r.rating ?? -1) >= f.minRating),
+    )
+    .map((r) => list(s, r, f))
+    .filter((m) => m.items.length);
   return {
-    restaurants: s.places
-      .filter(
-        (r) =>
-          normalize(r.city) === normalize(s.profile.city) &&
-          (!f.cuisine || normalize(r.cuisine).includes(normalize(f.cuisine))) &&
-          (!f.openOnly || r.open) &&
-          (f.minRating === undefined || (r.rating ?? -1) >= f.minRating),
-      )
-      .map((r) => list(s, r, f))
-      .filter((m) => m.items.length)
-      .map((m) => m.restaurant),
+    restaurants: menus.map((m) => m.restaurant),
+    ...(f.includeMenu ? { menus } : {}),
   };
 }
 export function menu(s: State, f: Input<"menu">): Menu {

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { signOut } from "@/features/auth/actions";
 import { redirect } from "next/navigation";
 import { currentAccount } from "@/server/auth/session";
@@ -47,6 +48,15 @@ export default async function ProfilePage({
       {(await searchParams).logout && (
         <p role="alert">Sign-out failed. Please try again.</p>
       )}
+      <nav className="wrap flex justify-end py-2" aria-label="Ordering">
+        {saved ? (
+          <Link className="primary" href="/order">
+            Order with Genie
+          </Link>
+        ) : (
+          <span>Save your preferences to start ordering.</span>
+        )}
+      </nav>
       <Onboarding account saved={saved} preview={showSamples} />
     </>
   );

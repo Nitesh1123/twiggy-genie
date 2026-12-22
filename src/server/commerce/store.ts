@@ -13,15 +13,33 @@ export class Rejection extends Error {
 export function reject(code: Code): never {
   throw new Rejection(code);
 }
-export async function rpc(name: string, args: Record<string, unknown>) {
+function serviceClient() {
   if (!privileged) return reject("unavailable");
-  const db = createClient(privileged.url, privileged.key, {
+  return createClient(privileged.url, privileged.key, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,
       detectSessionInUrl: false,
     },
   });
+}
+// Only the validated principal supplies uid. Status and every mutation still go through MCP.
+export async function recentOrderIds(uid: string, history = false) {
+  const owned = serviceClient().from("orders").select("id").eq("user_id", uid);
+  const { data, error } = await (
+    history ? owned : owned.not("status", "in", "(DELIVERED,CANCELLED)")
+  )
+    .order("created_at", { ascending: false })
+    .limit(5);
+  if (error) return reject("unavailable");
+  return z
+    .array(z.object({ id: z.uuid() }))
+    .max(5)
+    .parse(data)
+    .map((x) => x.id);
+}
+export async function rpc(name: string, args: Record<string, unknown>) {
+  const db = serviceClient();
   const { data, error } = await db.rpc(name, args);
   if (error) reject("unavailable");
   const failure = codes.safeParse(data?.error);

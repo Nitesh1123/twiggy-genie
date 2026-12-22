@@ -4,5 +4,12 @@ export async function proxy(request: NextRequest) {
   return createClient(request);
 }
 export const config = {
-  matcher: ["/", "/profile/:path*", "/login", "/auth/confirm"],
+  matcher: [
+    "/",
+    "/preferences",
+    "/profile/:path*",
+    "/order/:path*",
+    "/login",
+    "/auth/confirm",
+  ],
 };

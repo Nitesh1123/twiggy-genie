@@ -63,19 +63,19 @@ export function TwiggyWordmark({
   size?: "sm" | "md" | "lg";
   subtitle?: string;
 }) {
-  const iconSize = size === "sm" ? 32 : size === "lg" ? 44 : 38;
+  const iconSize = size === "sm" ? 30 : size === "lg" ? 44 : 36;
   const textClass =
     size === "sm"
-      ? "text-[1.18rem]"
+      ? "text-[1.12rem]"
       : size === "lg"
         ? "text-[1.65rem]"
-        : "text-[1.42rem]";
+        : "text-[1.16rem] sm:text-[1.42rem]";
 
   const content = (
-    <span className="inline-flex items-center gap-2.5 select-none">
+    <span className="inline-flex min-w-0 items-center gap-2 select-none sm:gap-2.5">
       <HandiMark
         size={iconSize}
-        className="shrink-0 shadow-xs rounded-[10px]"
+        className="h-8 w-8 shrink-0 rounded-[9px] shadow-xs sm:h-[38px] sm:w-[38px] sm:rounded-[10px]"
       />
       <span className="flex flex-col leading-none">
         <span

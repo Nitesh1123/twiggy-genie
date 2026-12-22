@@ -184,13 +184,52 @@ input:disabled {
     }
 
     .panel {
-      padding: 20px 16px;
+      padding: 18px 14px;
       border-radius: 18px;
     }
 
     .ma-field {
       font-size: 16px; /* Prevent iOS auto-zoom on input focus */
     }
+  }
+
+  @media (max-width: 360px) {
+    .wrap {
+      width: min(1160px, 94.5%);
+    }
+  }
+}
+
+/* Sleek top ordering bar rendered above Onboarding on Codex-owned /profile route */
+body > nav[aria-label="Ordering"] {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  border-bottom: 1px solid #f0dac7;
+  background: var(--ma-tint);
+  padding: 8px max(4%, calc((100% - 1160px) / 2));
+  align-items: center;
+  gap: 12px;
+}
+
+body > nav[aria-label="Ordering"] > a.primary {
+  width: auto;
+  min-height: 44px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-size: 0.875rem;
+}
+
+body > nav[aria-label="Ordering"] > span {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ma-muted);
+}
+
+/* Compact helper rows when mobile software keyboard shrinks visual viewport height */
+@media (max-width: 1023px) and (max-height: 540px) {
+  .ma-keyboard-hide {
+    display: none !important;
   }
 }
 
@@ -277,6 +316,86 @@ dialog.ma-dialog::backdrop {
 .ma-kind-meat,
 .ma-kind-nonveg {
   --ma-kind: var(--ma-error);
+}
+
+/* Restrained, purposeful Masala Atelier motion */
+@keyframes ma-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ma-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ma-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.ma-enter {
+  animation: ma-fade-up 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ma-sheet-enter {
+  animation: ma-sheet-up 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ma-skeleton {
+  background: linear-gradient(90deg, #efe8de 25%, #f7f2ea 50%, #efe8de 75%);
+  background-size: 200% 100%;
+  animation: ma-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes ma-steam-rise {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: translateY(2px);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes ma-status-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(200, 67, 26, 0.22);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(200, 67, 26, 0);
+  }
+}
+
+.ma-steam {
+  animation: ma-steam-rise 2.8s ease-in-out infinite;
+}
+
+.ma-steam-delay {
+  animation-delay: 0.9s;
+}
+
+.ma-status-ring {
+  animation: ma-status-pulse 2.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

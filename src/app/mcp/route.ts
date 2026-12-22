@@ -1,13 +1,12 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { resolvePrincipal } from "@/server/auth/principal";
 import { createServer } from "@/server/mcp/tools";
-import { jsonBody } from "@/server/commerce/http";
+import { allowedOrigin, jsonBody } from "@/server/commerce/http";
 import { failure } from "@/server/commerce/service";
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "private, no-store" };
 export async function POST(request: Request) {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin)
+  if (!allowedOrigin(request))
     return new Response(null, { status: 403, headers });
   try {
     const principal = await resolvePrincipal({

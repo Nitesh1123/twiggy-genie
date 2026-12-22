@@ -1,16 +1,19 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Masala Atelier UI & audit regressions", () => {
-  test("verifies touch targets, zero overflow, non-overlapping hero, budget > ₹2,000, and dialog close", async ({
+  test("verifies guest preferences touch targets, zero overflow, non-overlapping hero, budget > ₹2,000, and dialog close at /preferences", async ({
     page,
   }) => {
-    await page.goto("/");
+    await page.goto("/preferences");
 
     // Zero horizontal overflow
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
     );
     expect(overflow).toBe(false);
+
+    // Development preview fixtures must never leak onto production routes
+    await expect(page.getByText(/Development preview fixture/i)).toHaveCount(0);
 
     // Leading icon padding is preserved on icon-prefixed inputs
     const cityPaddingLeft = await page
@@ -66,7 +69,7 @@ test.describe("Masala Atelier UI & audit regressions", () => {
       page.getByText(/additional confirmation step before placing/i),
     ).toBeVisible();
 
-    // Dialog open, close button target >= 44px, and backdrop dismissal
+    // Dialog open, close button target >= 44px, and close action
     const helpBtn = page.getByRole("button", {
       name: "How it works",
       exact: true,
@@ -84,19 +87,110 @@ test.describe("Masala Atelier UI & audit regressions", () => {
     await expect(dialog).not.toBeVisible();
   });
 
-  test("renders branded login header and accessible password visibility toggle", async ({
+  test("verifies public landing CTAs, guest preferences navigation, direct login return, browser back, and tab draft persistence", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    await expect(page.locator("main")).toHaveCount(1);
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(
+      page.getByText("Example walkthrough · Illustrative only"),
+    ).toBeVisible();
+    await expect(page.getByText(/Development preview fixture/i)).toHaveCount(0);
+
+    const startOrdering = page.getByRole("link", {
+      name: "Start ordering",
+      exact: true,
+    });
+    const explore = page.getByRole("link", {
+      name: "Explore how it works",
+      exact: true,
+    });
+    for (const cta of [startOrdering, explore]) {
+      const box = await cta.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+    }
+
+    await explore.click();
+    await expect(page.locator("#how-it-works")).toBeVisible();
+
+    // Start ordering -> /login -> Browser Back must restore landing DOM cleanly after hash click
+    await startOrdering.click();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.goBack();
+    await expect(page.locator("h1")).toContainText(/Hungry\? Just ask/i);
+
+    // Navigate from landing to guest preferences and save a tab-local draft
+    await page
+      .getByRole("link", { name: "Try guardrails", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/preferences$/);
+    await page.getByRole("button", { name: "Mumbai", exact: true }).click();
+    await page.locator("#address").fill("Sample Road, 12");
+    await page.getByRole("button", { name: "Save preferences" }).click();
+    await expect(page.getByText(/Saved for this tab/i)).toBeVisible();
+
+    // Navigate to login and return directly to /preferences with draft preserved
+    await page.getByRole("link", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.getByRole("link", { name: /Back to preferences/i }).click();
+    await expect(page).toHaveURL(/\/preferences$/);
+    await expect(page.locator("#city")).toHaveValue("Mumbai");
+    await expect(page.locator("#address")).toHaveValue("Sample Road, 12");
+
+    // Browser back returns to /login; brand wordmark returns to /
+    await page.goBack();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.getByRole("link", { name: /Twiggy Genie/i }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.locator("h1")).toContainText(/Hungry\? Just ask/i);
+  });
+
+  test("maintains zero overflow across 320px, 360px, 1366px, and 1920px viewports on / and /preferences", async ({
+    page,
+  }) => {
+    for (const size of [
+      { width: 320, height: 740 },
+      { width: 360, height: 800 },
+      { width: 1366, height: 768 },
+      { width: 1920, height: 1080 },
+    ]) {
+      await page.setViewportSize(size);
+      for (const route of ["/", "/preferences"]) {
+        await page.goto(route);
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth > window.innerWidth,
+        );
+        expect(overflow).toBe(false);
+      }
+    }
+  });
+
+  test("renders branded login header, direct /preferences back link, and accessible password visibility toggle", async ({
     page,
   }) => {
     await page.goto("/login");
 
-    await expect(
-      page.getByRole("link", { name: /Twiggy Genie/i }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: /Back to preferences/i }),
-    ).toBeVisible();
+    const brandLink = page.getByRole("link", { name: /Twiggy Genie/i });
+    await expect(brandLink).toBeVisible();
+    await expect(brandLink).toHaveAttribute("href", "/");
+
+    const backLink = page.getByRole("link", { name: /Back to preferences/i });
+    await expect(backLink).toBeVisible();
+    await expect(backLink).toHaveAttribute("href", "/preferences");
+    const backBox = await backLink.boundingBox();
+    expect(backBox).not.toBeNull();
+    expect(backBox!.height).toBeGreaterThanOrEqual(44);
 
     const passwordInput = page.locator("#auth-password");
     await expect(passwordInput).toHaveAttribute("type", "password");
+    await expect(
+      page.getByRole("button", { name: "Show password" }),
+    ).toBeVisible();
+
+    await backLink.click();
+    await expect(page).toHaveURL(/\/preferences$/);
   });
 });

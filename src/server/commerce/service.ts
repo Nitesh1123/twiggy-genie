@@ -2,6 +2,7 @@ import {
   inputs,
   outputs,
   type Operation,
+  type Input,
   type Output,
   type Code,
 } from "@/lib/commerce";
@@ -48,6 +49,6 @@ export async function execute(uid: string, op: Operation, raw: unknown) {
     case "update":
     case "remove":
     case "substitute":
-      return change(uid, s, op, parse(inputs[op]));
+      return change(uid, s, op, parse<Input<typeof op>>(inputs[op]));
   }
 }

@@ -47,7 +47,7 @@ export function AccountForm({
         <div className="wrap flex min-h-[68px] items-center justify-between gap-3 sm:min-h-[76px]">
           <TwiggyWordmark href="/" size="md" />
           <Link
-            href="/"
+            href="/preferences"
             className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-[var(--ma-muted)] transition-colors hover:bg-[var(--ma-paper)] hover:text-[var(--ma-ink)]"
           >
             <ArrowLeft size={16} aria-hidden="true" />

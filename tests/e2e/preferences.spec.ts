@@ -8,7 +8,7 @@ test("shows actual matching and exclusion reasons, handles keyboard and empty st
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(msg.text().slice(0, 55));
   });
-  await page.goto("/");
+  await page.goto("/preferences");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   await button("How it works").click();
@@ -48,7 +48,7 @@ test("shows actual matching and exclusion reasons, handles keyboard and empty st
 test("validates address, saves for this tab, resets and handles unconfigured auth", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/preferences");
   const save = page.getByRole("button", { name: "Save preferences" });
   await save.click();
   await expect(page.locator("form").getByRole("alert")).toContainText(
@@ -58,6 +58,13 @@ test("validates address, saves for this tab, resets and handles unconfigured aut
   await page.locator("#address").fill("Sample Road, 12");
   await save.click();
   await expect(page.getByText(/Saved for this tab/)).toBeVisible();
+  const other = await page.context().newPage();
+  try {
+    await other.goto("/preferences");
+    await expect(other.locator("#address")).toHaveValue("");
+  } finally {
+    await other.close();
+  }
   await page.reload();
   await expect(page.locator("#address")).toHaveValue("Sample Road, 12");
   await page.getByRole("button", { name: "Reset" }).click();

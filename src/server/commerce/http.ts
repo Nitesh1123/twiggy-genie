@@ -4,6 +4,28 @@ import type { Code, Operation } from "@/lib/commerce";
 import { execute, failure } from "./service";
 import { reject } from "./store";
 
+// Next can normalize a loopback IP to localhost in Request.url. Match the actual
+// Host for loopback. Require the configured public origin behind a reverse proxy.
+export function allowedOrigin(request: Request) {
+  const source = request.headers.get("origin");
+  if (source === null) return true;
+  const publicOrigin = process.env.TWIGGY_PUBLIC_ORIGIN;
+  if (publicOrigin)
+    return (
+      source === publicOrigin &&
+      URL.parse(publicOrigin)?.protocol === "https:" &&
+      URL.parse(publicOrigin)?.origin === publicOrigin
+    );
+  const url = new URL(request.url);
+  const host = request.headers.get("host");
+  if (
+    host &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) &&
+    /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
+  )
+    return source === url.protocol + "//" + host;
+  return source === url.origin && (!host || host === url.host);
+}
 const routes: [string, string, Operation][] = [
   ["GET", "restaurants", "search"],
   ["GET", "restaurants/:restaurantId/menu", "menu"],
@@ -117,8 +139,7 @@ export async function handle(request: Request) {
   try {
     const url = new URL(request.url);
     const { op, params } = route(request.method, url.pathname);
-    const origin = request.headers.get("origin");
-    if (origin && origin !== url.origin) reject("forbidden");
+    if (!allowedOrigin(request)) reject("forbidden");
     const authorization = request.headers.get("authorization");
     const principal =
       authorization !== null
@@ -128,6 +149,9 @@ export async function handle(request: Request) {
     const get = request.method === "GET";
     if (!get && url.search) reject("invalid_input");
     const body = get ? query(url.searchParams) : await jsonBody(request);
+    // A single-line HTTP DELETE cannot be promoted to a whole-cart operation.
+    if (op === "remove" && Object.hasOwn(body, "clearAll"))
+      reject("invalid_input");
     if (Object.keys(params).some((key) => Object.hasOwn(body, key)))
       reject("invalid_input");
     return Response.json(

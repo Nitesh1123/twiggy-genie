@@ -15,8 +15,9 @@ The original three local files ran first in embedded PostgreSQL. The connected M
 | 20261221170732 | commerce_read | Snapshot, hours and cart/checkout fields |
 | 20261221170737 | cart | Version locking and atomic cart mutations |
 | 20261221170741 | checkout | Confirmation, placement, cancellation and tracking |
+| 20261221174356 | agent_sessions | Private threads, requests, turn leases and inference metering |
 
-**Do not replay these migrations.** Catalog queries confirmed all 12 tables have primary keys, RLS, created_at and updated_at. The secret client can read their metadata. An anonymous request to profiles now gets 401 with PostgreSQL code 42501. The tutorial list has been removed.
+**Do not replay these migrations.** Catalog queries confirmed all 12 public tables have primary keys, RLS, created_at and updated_at. The secret client can read their metadata. An anonymous request to profiles now gets 401 with PostgreSQL code 42501. The tutorial list has been removed.
 
 ## Working locally
 
@@ -47,4 +48,3 @@ Before testing inbox delivery, set the appropriate Site URL and trusted redirect
 ```
 
 The fragment stays out of HTTP access logs. Confirmation requires a click. Use only controlled real addresses for later inbox tests. Supabase [rejects example and test domains](https://supabase.com/docs/guides/auth/debugging/error-codes) in the public signup flow.
-

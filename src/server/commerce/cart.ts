@@ -23,14 +23,15 @@ export function basket(
     totalPaise += d.price_paise * quantity;
     return { itemId: d.id, name: d.name, unitPaise: d.price_paise, quantity };
   });
-  if (totalPaise > (restrictions(s, constraints).budgetPaise ?? 0))
-    warnings.add("budget");
+  const budget = restrictions(s, constraints).budgetPaise ?? 0;
+  if (totalPaise > budget) warnings.add("budget");
   return outputs.view.parse({
     revision: s.revision,
     items,
     restaurantId,
     totalPaise,
     warnings: [...warnings],
+    remainingBudgetPaise: Math.max(0, budget - totalPaise),
     constraints,
   });
 }
@@ -62,7 +63,8 @@ export async function change(
   const index = lines.findIndex((l) => l.item_id === f.itemId);
   if (index < 0 && op !== "add") reject("not_found");
   const old = lines[index];
-  if (op === "remove" || op === "substitute") lines.splice(index, 1);
+  if (op === "remove" && "clearAll" in f && f.clearAll) lines.length = 0;
+  else if (op === "remove" || op === "substitute") lines.splice(index, 1);
   if (op !== "remove") {
     const id = "replacementId" in f ? f.replacementId : f.itemId;
     const dish = s.dishes.find((d) => d.id === id);

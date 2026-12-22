@@ -1,0 +1,185 @@
+import "server-only";
+import type { Message, Emit, Usage, RejectionDetail } from "@/lib/chat";
+import type { ChatTurn } from "@/components/ordering/types";
+import { feedback, BudgetError } from "./feedback";
+import { session } from "./session";
+import { ChatError, connect } from "./mcp";
+import { respond, snapshot } from "./ordering";
+import { explicit, plan } from "./planner";
+import { propose, redact } from "./provider";
+
+const previewWords = new Set(
+  "can you please show me the my a order cart basket review checkout check out preview summary".split(
+    " ",
+  ),
+);
+
+export async function latest(uid: string, signal: AbortSignal) {
+  const { id, state } = await session(uid, "read");
+  const tools = await connect(uid, signal, () => {});
+  try {
+    const cart = await tools.call("view", {});
+    if (state.order)
+      state.order = await tools.call("track", { orderId: state.order.orderId });
+    return await snapshot(id, state, tools, cart);
+  } finally {
+    await tools.close();
+  }
+}
+export async function runTurn(
+  uid: string,
+  input: Message,
+  context: Awaited<ReturnType<typeof session>>,
+  emit: Emit,
+  signal: AbortSignal,
+) {
+  const start = Date.now();
+  const usage: Usage = {
+    model: "rules",
+    calls: 0,
+    tools: [],
+    latencyMs: 0,
+    clarification: false,
+  };
+  const { id, state } = context;
+  let finished = false;
+  let tools: Awaited<ReturnType<typeof connect>> | undefined;
+  try {
+    const control = input.action || explicit(input.message);
+    // These routes have authoritative local inputs. No inference is needed for a
+    // cart read or a plain preview. Keep compound requests on the normal path.
+    const local = control
+      ? { intent: "clarify" as const }
+      : plan(input.message);
+    const plainPreview =
+      local.intent === "preview" &&
+      !local.diet &&
+      !local.minutes &&
+      !local.budgetINR &&
+      !local.avoid?.length &&
+      local.spicy === undefined &&
+      input.message
+        .toLowerCase()
+        .replace(/[?.!]+$/, "")
+        .split(/\s+/)
+        .every((w) => previewWords.has(w));
+    const enabled =
+      process.env.TWIGGY_AI_ENABLED === "true" &&
+      !control &&
+      ![
+        "cart",
+        "placed",
+        "payment",
+        "balance",
+        "estimate",
+        "fastest",
+        "clear",
+        "alternatives",
+        "remove",
+      ].includes(local.intent) &&
+      !plainPreview;
+    if (enabled)
+      await session(uid, "meter", input, {
+        limit: Number(process.env.TWIGGY_AI_DAILY_CALLS ?? 0) || 0,
+      });
+    const suggestion = enabled
+      ? await propose(input.message, state.criteria, signal, usage)
+      : undefined;
+    const p = suggestion ? plan(input.message, suggestion) : local;
+    usage.route = control
+      ? "control"
+      : suggestion
+        ? suggestion.intent === p.intent &&
+          suggestion.quantity === p.quantity &&
+          suggestion.index === p.index &&
+          suggestion.budgetINR === p.budgetINR
+          ? "assisted"
+          : "fallback"
+        : "rules";
+    usage.proposedIntent = suggestion?.intent;
+    usage.resolvedIntent =
+      typeof control === "string" ? control : (input.action?.type ?? p.intent);
+    tools = await connect(uid, signal, emit);
+    let cart = await tools.call("view", {});
+    const turn: ChatTurn = {
+      role: "assistant",
+      id: crypto.randomUUID(),
+      content: "",
+      toolSteps: tools.steps,
+    };
+    let rejection: RejectionDetail | undefined;
+    try {
+      const previousOptions = state.options;
+      cart = await respond(input, state, tools, cart, turn, p);
+      if (state.options !== previousOptions && state.options.length)
+        state.optionsUntil = Date.now() + 5 * 60_000;
+    } catch (error) {
+      if (
+        !(error instanceof ChatError) ||
+        ![
+          "budget",
+          "empty_cart",
+          "closed",
+          "diet",
+          "allergen",
+          "constraints_changed",
+          "unknown_safety",
+          "quantity_limit",
+          "too_late",
+          "stale_choice",
+          "ambiguous_choice",
+          "mixed_restaurants",
+          "price_changed",
+        ].includes(error.message)
+      )
+        throw error;
+      rejection =
+        error instanceof BudgetError ? error.details : feedback(error.message);
+      turn.content = rejection.message;
+      turn.recoveryActions =
+        rejection.code === "budget"
+          ? [
+              { id: "keep_cart", label: "Keep cart" },
+              { id: "edit_budget", label: "Review budget" },
+            ]
+          : [{ id: "refresh_cart", label: "Refresh cart" }];
+    }
+    const view = await snapshot(id, state, tools, cart);
+    usage.tools = tools.steps.map((s) => s.toolName);
+    usage.latencyMs = Date.now() - start;
+    usage.clarification = !!(
+      turn.clarificationOptions || turn.clarificationChoices
+    );
+    state.turns.push(
+      { role: "user", content: redact(input.message), id: input.requestId },
+      turn,
+    );
+    state.turns = state.turns.slice(-24);
+    await session(uid, "finish", input, state);
+    finished = true;
+    for (const text of turn.content.match(/\S+\s*/g) ?? [])
+      emit({ type: "text_delta", text });
+    emit({
+      type: "snapshot",
+      rejection,
+      snapshot: { ...view, turns: state.turns },
+      usage,
+    });
+  } catch (e) {
+    if (!finished) {
+      delete state.pending;
+      await session(uid, "finish", input, state).catch(() => {});
+    }
+    usage.tools = tools?.steps.map((s) => s.toolName) ?? [];
+    usage.latencyMs = Date.now() - start;
+    const code = signal.aborted
+      ? "interrupted"
+      : e instanceof ChatError
+        ? e.message
+        : "unavailable";
+    if (!usage.route && usage.calls) usage.route = "provider_error";
+    emit({ type: "error", usage, code, rejection: feedback(code) });
+  } finally {
+    await tools?.close();
+  }
+}

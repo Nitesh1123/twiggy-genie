@@ -1,4 +1,4 @@
-# Day 1 HTTP contract
+# HTTP and MCP contracts
 
 `GET /api/health` returns HTTP 200 with `{"status":"ok"}` and no-store. This checks the process only.
 
@@ -11,11 +11,11 @@
 | 413 | too_large |
 | 503 | provisioning_unavailable, including missing configuration |
 
-Errors use `{"error":{"code":"invalid_profile","fields":["diet"]}}` with fields where applicable. Responses are private and no-store. Each success creates a new user. The token has a 24-hour lifetime and is accepted for `Authorization: Bearer …` requests to /mcp. See Day 2 below.
+Errors use `{"error":{"code":"invalid_profile","fields":["diet"]}}` with fields where applicable. Responses are private and no-store. Each success creates a new user. The token has a 24-hour lifetime and is accepted for `Authorization: Bearer …` requests to /mcp. See the tool map below.
 
 `npm run test:eval-token` runs `npm run smoke:eval` with five valid requests and rejects an invalid diet, negative budget, injected role field and malformed JSON. With the server key present it also checks token digests, distinct subjects, account kinds and stored profiles. Set BASE_URL to an authorized test origin to change the target. The runner validates shape, uniqueness and cache headers without printing credentials. It leaves five isolated test identities on success.
 
-## Day 2 · typed commerce contract (implemented with development migrations applied)
+## Typed commerce contract (implemented with development migrations applied)
 
 Import `Input<K>`, `Output<K>`, `Failure` and Zod `inputs`/`outputs` from [commerce.ts](../src/lib/commerce.ts). Success returns the output directly (HTTP 200). Send same-origin Supabase session cookies with a saved profile, or a valid evaluation bearer in server clients. A supplied bearer always takes precedence. Never send user IDs. Write JSON with Content-Type application/json. Path fields replace the corresponding input keys. All money here is integer paise.
 
@@ -40,7 +40,7 @@ Fetch cart first. Revision starts at zero and advances per successful edit or pl
 Failures use `{"error":{"code":"stale_cart"}}`. 400 invalid_input, 401 unauthorized, 403 forbidden, 404 not_found, 503 unavailable. Other domain rejections return 409. Handle profile_required, mixed_restaurants, quantity_limit, stale_cart, empty_cart, confirmation_invalid, confirmation_expired, confirmation_used, extra_approval_required, preview_changed, too_late and eligibility reasons. Refresh after conflicts. An inaccessible order returns not_found.
 
 
-## Day 2 · application MCP
+## Application MCP
 
 `POST /mcp` uses the official TypeScript SDK with stateless Streamable HTTP and JSON responses. Send the evaluator token as Authorization Bearer on every request. An invalid or absent bearer receives 401, foreign Origin 403. GET and DELETE return 405. Do not forward browser cookies or Supabase keys. JSON object limit 64 KiB for MCP, 16 KiB for commerce writes.
 
@@ -55,7 +55,7 @@ Failures use `{"error":{"code":"stale_cart"}}`. 400 invalid_input, 401 unauthori
 | track_order | track |
 | cancel_order | cancel |
 
-Use the full typed inputs including IDs. Destination is an object with latitude and longitude. Success includes structuredContent and equivalent JSON text. Domain failures return isError with JSON error text. Schema and protocol errors follow SDK validation. Read the cart before editing. Never infer consent. The current bearer identifies an evaluator. Browser-to-agent identity delegation, chat streaming and status SSE remain pending.
+Use the full typed inputs including IDs. Destination is an object with latitude and longitude. Success includes structuredContent and equivalent JSON text. Domain failures return isError with JSON error text. Schema and protocol errors follow SDK validation. Read the cart before editing. Never infer consent. The current bearer identifies an evaluator. Browser chat uses the signed-in principal and an in-process SDK transport.
 
 Run `npm run test:mcp` to exercise a real local HTTP listener with SDK clients and isolated sample data. The HTTP tests substitute the Supabase network boundary with embedded PostgreSQL. No hosted credentials are required.
 
@@ -65,3 +65,16 @@ Run `npm run test:mcp` to exercise a real local HTTP listener with SDK clients a
 Supply original text IDs directly in GET /api/restaurants/R001/menu, get_menu and cart operations (for example D0001). Results are scoped to the saved city. Restaurant summaries include priceBand and effective open. Menu items include rating, spiceLevel (1–5 or null for a zero in source), prepMinutes and structured kind, jain and allergens. The official vocabulary is dairy, gluten, soy, peanut, tree_nut, egg and shellfish. Profile aliases are normalized before comparison. Show ingredient limitations. Availability, budget and confirmation checks run on the server. [Import mapping and ETA](IMPORT.md) describe timing and unit rules.
 
 Keep default profile budget in INR distinct from request budgetPaise. The stricter limit applies. When an intent omits a default, do not copy any expected total into the profile. The HTTP evaluation provisioning endpoint continues to require its documented explicit budget field.
+
+## Chat and order events
+
+The [chat types](../src/lib/chat.ts) define the exact actions and events. Supply a session cookie from the trusted web origin or an evaluator bearer. Never pass an owner ID.
+
+- GET /api/chat returns the owner's current snapshot. POST /api/chat takes a new UUID requestId and a message. Send conversationId and revision from the current snapshot on subsequent turns. Use the typed action union for controls. A choice uses the opaque id from the current clarification.
+- Read application/x-ndjson one complete line at a time, preserving partial chunks. Render tool_step progress and text_delta. A terminal snapshot can carry a sibling rejection field, even on HTTP 200. An error carries code. Before streaming, check HTTP status and error.code. For interruptions reconcile via GET. Never blindly repeat a write.
+- The UI's orderPreview.confirmationId is a nonce. Send approve with that nonce in the confirm phase. If extra approval is required, obtain a separate affirmative action and send extra with the new nonce. The database ticket stays on the server in this flow.
+- GET /api/orders/{orderId}/events returns text/event-stream. Event order carries the Order JSON. Use one subscription per active order, stop on DELIVERED or CANCELLED and allow three-second reconnects. Never put bearer values in URLs.
+
+### Tool input details
+
+The [registration code](../src/server/mcp/tools.ts) and [Zod contracts](../src/lib/commerce.ts) define tools/list. search_restaurants accepts includeMenu. add_to_cart takes revision and itemId. Its optional operation defaults to add. Supply quantity for add or update, replacementId for substitute, or remove for a line deletion. Only a scoped remove may carry clearAll=true. The anchor item and current revision are required even then. The REST line DELETE does not clear an entire cart. Cart.remainingBudgetPaise can be absent. Treat missing funds information as unknown.

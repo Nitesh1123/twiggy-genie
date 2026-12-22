@@ -5,7 +5,7 @@ import { POST } from "@/app/api/eval/token/route";
 import { evaluationPrincipal } from "@/server/auth/evaluation";
 
 // Synthetic development fixtures only. Never seed a hosted project.
-export function setup(fixtures = true) {
+export function setup(fixtures = true, controlledClock = false) {
   const db = new PGlite();
   beforeAll(async () => {
     await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
@@ -13,14 +13,20 @@ export function setup(fixtures = true) {
  create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;`);
     for (const file of readdirSync("supabase/migrations").sort()) {
       const sql = readFileSync("supabase/migrations/" + file, "utf8");
-      // Only pin the venue clock in isolated official tests. Keep ticket expiry real.
+      // The test-only clock injects the instant, preserving the production IST conversion.
+      // Checkout expiry and order timestamps keep the real clock.
       await db.exec(
-        fixtures
-          ? sql
-          : sql.replace(
-              /\((statement_timestamp|clock_timestamp)\(\) at time zone 'Asia\/Kolkata'\)::time/g,
-              "time '19:00'",
-            ),
+        controlledClock
+          ? sql.replace(
+              /(?:statement_timestamp|clock_timestamp)\(\)(?= at time zone 'Asia\/Kolkata')/g,
+              "current_setting('test.venue_instant')::timestamptz",
+            )
+          : fixtures
+            ? sql
+            : sql.replace(
+                /\((statement_timestamp|clock_timestamp)\(\) at time zone 'Asia\/Kolkata'\)::time/g,
+                "time '19:00'",
+              ),
       );
     }
     await db.exec("set role service_role");
@@ -43,6 +49,20 @@ export function setup(fixtures = true) {
         );
         if (url.origin !== "http://localhost:54321")
           return native(target, init);
+        if (url.pathname === "/rest/v1/orders") {
+          const uid = url.searchParams.get("user_id");
+          if (!uid?.startsWith("eq."))
+            return new Response(null, { status: 403 });
+          const res = await db.query(
+            "select id from orders where user_id=$1 " +
+              (url.searchParams.has("status")
+                ? "and status not in ('DELIVERED','CANCELLED') "
+                : "") +
+              "order by created_at desc limit 5",
+            [uid.slice(3)],
+          );
+          return Response.json(res.rows);
+        }
         if (url.pathname === "/rest/v1/eval_tokens") {
           const rows = await db.query(
             "select user_id from eval_tokens where digest=$1 and expires_at>now() and revoked_at is null",

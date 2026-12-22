@@ -1,3 +1,4 @@
+import type { Code } from "@/lib/commerce";
 import type { Diet } from "@/lib/preferences";
 
 export const OFFICIAL_CITIES = [
@@ -31,10 +32,16 @@ export type PriceBand = 1 | 2 | 3 | 4;
 
 export interface ActivePreferenceSummary {
   city: string;
+  address?: string;
   diet: Diet;
   allergens: string[];
   budgetRupees: number;
   accountMode: "guest" | "account";
+}
+
+export interface DeliverySummary {
+  city: string;
+  address?: string;
 }
 
 export interface RestaurantSummary {
@@ -73,22 +80,60 @@ export interface DishRecommendation {
   travelMinutes?: number;
   distanceKm?: number;
   estimatedDistance?: boolean;
-  imageUrl?: string;
   inCartQuantity?: number;
   isRestaurantOpen?: boolean;
 }
 
-export type ToolStepStatus = "running" | "completed" | "blocked" | "error";
+export type ToolStepStatus =
+  "running" | "completed" | "failed" | "retrying" | "interrupted" | "blocked";
 
 export interface ToolTraceStep {
   id: string;
   toolName: string;
-  label: string;
+  label?: string;
   status: ToolStepStatus;
   durationMs?: number;
   summary?: string;
   parameters?: Record<string, string | number | boolean>;
 }
+
+export interface ClarificationChoice {
+  /** Server-provided identifier (e.g. dish itemId, restaurantId, or opaque choice token). */
+  id: string;
+  /** Primary display title supplied by the server. */
+  label: string;
+  /** Optional natural-language fallback prompt when caller sends text. */
+  prompt?: string;
+  restaurantName?: string;
+  pricePaise?: number;
+  kind?: DishKind;
+  jain?: boolean | null;
+  spiceLevel?: SpiceLevel;
+  etaMinutes?: number;
+  variant?: string;
+  note?: string;
+  highlights?: string[];
+}
+
+export type FeedbackScope = "workspace" | "cart" | "checkout" | "order";
+
+export interface FeedbackAction {
+  id:
+    | "retry"
+    | "refresh_cart"
+    | "edit_budget"
+    | "edit_preferences"
+    | "fresh_search"
+    | "refresh_preview"
+    | "keep_cart"
+    | "sign_in"
+    | "dismiss";
+  label: string;
+  href?: string;
+  prompt?: string;
+}
+
+export type TurnStatus = "complete" | "streaming" | "interrupted" | "error";
 
 export interface ChatTurn {
   id: string;
@@ -96,35 +141,69 @@ export interface ChatTurn {
   content: string;
   timestamp?: string;
   streaming?: boolean;
+  status?: TurnStatus;
   toolSteps?: ToolTraceStep[];
   restaurants?: RestaurantSummary[];
   recommendations?: DishRecommendation[];
+  orderTracking?: OrderTrackingData;
   clarificationOptions?: string[];
+  /** Structured server-provided disambiguation choices (e.g. same name/price, different spice). */
+  clarificationChoices?: ClarificationChoice[];
   cartNotice?: string;
+  errorMessage?: string;
+  recoveryActions?: FeedbackAction[];
 }
 
 export interface CartItem {
   itemId: string;
   dishId: string;
   name: string;
-  kind: DishKind;
+  kind?: DishKind;
   jain?: boolean | null;
   unitPricePaise: number;
   quantity: number;
   allergensNote?: string;
+  substitutedFrom?: string;
 }
 
+export interface CartViewModel {
+  revision: number;
+  restaurantId: string | null;
+  restaurantName?: string;
+  restaurantOpen?: boolean;
+  items: CartItem[];
+  /** Authoritative total from backend commerce service (integer paise). */
+  totalPaise: number;
+  warnings: string[];
+  warningCodes?: Code[];
+}
+
+export type ApprovalPhase = "confirm" | "extra";
+
 export interface OrderPreviewSummary {
+  /** Opaque backend confirmation handle — passed to onConfirmOrder, never displayed in UI. */
   confirmationId: string;
   revision: number;
   restaurantName: string;
   items: CartItem[];
-  subtotalPaise: number;
+  /** Authoritative backend total (integer paise). */
   totalPaise: number;
   budgetPaise?: number;
   etaMinutes?: number;
   expiresAtIso: string;
   requiresHighValueConfirmation: boolean;
+  /** Optional server-driven checkout stage for two-turn >₹2,000 approval. */
+  approvalPhase?: ApprovalPhase;
+  warnings?: string[];
+  delivery?: DeliverySummary;
+}
+
+export interface PlacedOrderSummary {
+  orderId: string;
+  restaurantName: string;
+  totalPaise: number;
+  etaMinutes?: number;
+  itemCount?: number;
 }
 
 export type OrderLifecycleStatus =
@@ -133,7 +212,11 @@ export type OrderLifecycleStatus =
   | "PREPARING"
   | "OUT_FOR_DELIVERY"
   | "DELIVERED"
-  | "CANCELLED";
+  | "CANCELLED"
+  | "FAILED";
+
+export type TrackingConnectionState =
+  "live" | "reconnecting" | "stale" | "polling" | "error";
 
 export interface OrderStatusEvent {
   status: OrderLifecycleStatus;
@@ -149,4 +232,30 @@ export interface OrderTrackingData {
   etaMinutes?: number;
   events: OrderStatusEvent[];
   canCancel?: boolean;
+  connectionState?: TrackingConnectionState;
+  lastSyncedLabel?: string;
+  failureReason?: string;
+}
+
+export type WorkspaceBannerKind =
+  "provider_error" | "session_expired" | "network_offline" | "warning";
+
+export interface WorkspaceBanner {
+  kind: WorkspaceBannerKind;
+  /** Optional authoritative backend error code (e.g. "budget", "constraints_changed", "closed"). */
+  code?: string;
+  /** Where this failure originated so desktop & mobile drawers surface it in context. */
+  scope?: FeedbackScope;
+  title: string;
+  message: string;
+  /** Optional secondary reassurance or authoritative state line (e.g. "Your cart is still ₹272."). */
+  detail?: string;
+  /** Optional authoritative server numbers in integer paise — never fabricated client-side. */
+  overBudgetPaise?: number;
+  currentTotalPaise?: number;
+  budgetPaise?: number;
+  actionLabel?: string;
+  actionHref?: string;
+  canRetry?: boolean;
+  actions?: FeedbackAction[];
 }

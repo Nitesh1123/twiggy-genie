@@ -50,7 +50,9 @@ export function Preview({
             What fits your preferences?
           </h2>
           <p className="text-xs text-[var(--ma-muted)]">
-            Live rule check across 6 labeled sample dishes
+            {enabled
+              ? "Live rule check across 6 labeled sample dishes"
+              : "Your saved rules apply live on every search in Order"}
           </p>
         </div>
       </div>
@@ -169,8 +171,11 @@ export function Preview({
           </p>
         </>
       ) : (
-        <p className="mt-4 rounded-2xl border border-dashed border-[#E4CCB7] bg-white/75 p-5 text-sm text-[var(--ma-muted)]">
-          Menu preview is unavailable until a catalog is connected.
+        <p className="mt-4 rounded-2xl border border-dashed border-[#E4CCB7] bg-white/75 p-5 text-sm leading-relaxed text-[var(--ma-muted)]">
+          Sample preview is hidden in production. Open{" "}
+          <strong className="font-semibold text-[var(--ma-ink)]">Order</strong>{" "}
+          to browse live restaurant menus filtered by your saved diet, allergen,
+          and budget rules.
         </p>
       )}
     </section>

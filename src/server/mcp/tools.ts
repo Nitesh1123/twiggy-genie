@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { inputs, outputs, type Operation } from "@/lib/commerce";
@@ -17,7 +18,7 @@ const tools: [string, Operation, string][] = [
   [
     "add_to_cart",
     "add",
-    "Add a quantity to the current cart using its revision. Request restrictions can only tighten the profile.",
+    "Add quantity by default. operation update sets quantity, remove deletes a line (clearAll true explicitly removes the full cart), substitute transfers it to replacementId. Always supply revision and itemId.",
   ],
   [
     "view_cart",
@@ -41,12 +42,22 @@ const tools: [string, Operation, string][] = [
     "Cancel your own order before preparation begins.",
   ],
 ];
+const edits = inputs.add.partial({ quantity: true }).extend({
+  operation: z.enum(["add", "update", "remove", "substitute"]).optional(),
+  replacementId: z.string().optional(),
+  clearAll: z.literal(true).optional(),
+});
+async function dispatch(uid: string, op: Operation, raw: unknown) {
+  if (op !== "add") return execute(uid, op, raw);
+  const { operation = "add", ...args } = edits.parse(raw);
+  return execute(uid, operation, args);
+}
 export function createServer(uid: string) {
   const server = new McpServer({ name: "twiggy-genie", version: "1.0.0" });
   for (const [name, op, description] of tools) {
     const call = async (raw: unknown): Promise<CallToolResult> => {
       try {
-        const result = await execute(uid, op, raw);
+        const result = await dispatch(uid, op, raw);
         return {
           content: [{ type: "text", text: JSON.stringify(result) }],
           structuredContent: result,
@@ -65,7 +76,11 @@ export function createServer(uid: string) {
     };
     server.registerTool(
       name,
-      { description, inputSchema: inputs[op], outputSchema: outputs[op] },
+      {
+        description,
+        inputSchema: op === "add" ? edits : inputs[op],
+        outputSchema: outputs[op],
+      },
       call,
     );
   }

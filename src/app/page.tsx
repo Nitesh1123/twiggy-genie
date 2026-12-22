@@ -1,9 +1,11 @@
 import { redirect } from "next/navigation";
 import { currentAccount } from "@/server/auth/session";
-import { showSamples } from "@/server/config";
-import { Onboarding } from "@/features/profile/onboarding";
+import { PublicLanding } from "@/components/landing";
+
 export const dynamic = "force-dynamic";
+
 export default async function Home() {
-  if (await currentAccount()) redirect("/profile");
-  return <Onboarding account={false} preview={showSamples} />;
+  // Ordering already checks for a saved profile and sends new users to /profile.
+  if (await currentAccount()) redirect("/order");
+  return <PublicLanding startHref="/login" preferencesHref="/preferences" />;
 }

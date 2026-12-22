@@ -20,6 +20,7 @@
     "db:seed": "npm run data:seed",
     "db:verify": "node --env-file-if-exists=.env.local scripts/verify-db.mjs",
     "test:eval-token": "npm run smoke:eval",
+    "test:order": "node --env-file=.env.local scripts/verify-order.mjs",
     "test:live": "node --env-file=.env.local scripts/live-auth.mjs",
     "check:secrets": "node --env-file-if-exists=.env.local scripts/check-secrets.mjs",
     "data:seed": "node --env-file-if-exists=.env.local scripts/catalog.ts --seed",

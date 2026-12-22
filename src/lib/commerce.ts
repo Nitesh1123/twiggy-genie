@@ -26,6 +26,7 @@ const orderId = z.uuid();
 export const inputs = {
   search: z.strictObject({
     ...filters,
+    includeMenu: z.boolean().optional(),
     cuisine: id.optional(),
     minRating: z.number().min(0).max(5).optional(),
     openOnly: z.boolean().optional(),
@@ -34,7 +35,11 @@ export const inputs = {
   view: z.strictObject({}),
   add: z.strictObject({ ...change, quantity }),
   update: z.strictObject({ ...change, quantity }),
-  remove: z.strictObject({ revision, itemId: id }),
+  remove: z.strictObject({
+    revision,
+    itemId: id,
+    clearAll: z.literal(true).optional(),
+  }),
   substitute: z.strictObject({ ...change, replacementId: id }),
   preview: z.strictObject({ revision, ...constraints }),
   place: z.strictObject({
@@ -111,6 +116,7 @@ const cart = z.object({
   totalPaise: z.int().nonnegative(),
   warnings: z.array(reasons),
   constraints: z.object(constraints),
+  remainingBudgetPaise: z.int().nonnegative().optional(),
 });
 const preview = z.object({
   cart,
@@ -134,7 +140,10 @@ const order = z.object({
   history: z.array(z.object({ status, at: z.iso.datetime({ offset: true }) })),
 });
 export const outputs = {
-  search: z.object({ restaurants: z.array(restaurant) }),
+  search: z.object({
+    restaurants: z.array(restaurant),
+    menus: z.array(z.object({ restaurant, items: z.array(dish) })).optional(),
+  }),
   menu: z.object({ restaurant, items: z.array(dish) }),
   view: cart,
   add: cart,

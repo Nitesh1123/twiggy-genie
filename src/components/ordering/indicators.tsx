@@ -367,7 +367,7 @@ export function EligibilityBadges({
       {items.map((reason) => (
         <li
           key={reason}
-          className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+          className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium sm:px-2.5 sm:text-xs ${
             eligible
               ? "bg-[var(--ma-cardamom-tint)] text-[var(--ma-cardamom)]"
               : "bg-[var(--ma-error-tint)] text-[var(--ma-error)]"
@@ -401,9 +401,9 @@ export function PreferenceStrip({
     <div
       role="region"
       aria-label="Active dietary preferences"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--ma-border)] bg-[var(--ma-surface)] px-3.5 py-2.5 text-xs shadow-2xs"
+      className="flex items-start justify-between gap-2.5 rounded-2xl border border-[var(--ma-border)] bg-[var(--ma-surface)] px-3.5 py-2.5 text-xs shadow-2xs sm:items-center"
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[var(--ma-ink)]">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 text-[var(--ma-ink)]">
         <span className="inline-flex items-center gap-1 font-semibold">
           <MapPin
             size={14}
@@ -449,7 +449,7 @@ export function PreferenceStrip({
         <button
           type="button"
           onClick={onEditPreferences}
-          className="inline-flex min-h-9 items-center rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] px-3 text-xs font-semibold text-[var(--ma-ink)] transition-colors hover:border-[var(--ma-primary)] hover:text-[var(--ma-primary)]"
+          className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] px-3 text-xs font-semibold text-[var(--ma-ink)] transition-colors hover:border-[var(--ma-primary)] hover:text-[var(--ma-primary)]"
         >
           Edit
         </button>

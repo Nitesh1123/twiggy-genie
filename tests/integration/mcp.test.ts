@@ -84,6 +84,40 @@ async function call(
   }
   return result.structuredContent as Record<string, unknown>;
 }
+it("only clears the caller's anchored cart at its current revision", async () => {
+  const a = await connect((await identity()).authorization);
+  const b = await connect((await identity()).authorization);
+  for (const client of [a, b]) {
+    await call(client, "add_to_cart", {
+      itemId: "rice",
+      revision: 0,
+      quantity: 2,
+    });
+    await call(client, "add_to_cart", {
+      itemId: "dal",
+      revision: 1,
+      quantity: 1,
+    });
+  }
+  const clear = {
+    itemId: "rice",
+    revision: 2,
+    operation: "remove",
+    clearAll: true,
+  };
+  await call(a, "add_to_cart", { ...clear, revision: 1 }, "stale_cart");
+  await call(a, "add_to_cart", { ...clear, itemId: "missing" }, "not_found");
+  await call(
+    a,
+    "add_to_cart",
+    { ...clear, operation: "update", quantity: 1 },
+    "invalid_input",
+  );
+  expect((await call(a, "view_cart")).items).toHaveLength(2);
+  expect((await call(a, "add_to_cart", clear)).items).toEqual([]);
+  expect((await call(b, "view_cart")).items).toHaveLength(2);
+  await call(a, "add_to_cart", clear, "stale_cart");
+});
 it("rejects missing and wrong bearer, foreign origin and invalid tool fields", async () => {
   for (const authorization of ["", "Bearer tg_" + "x".repeat(43)]) {
     const res = await fetch(url, {
