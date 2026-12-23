@@ -1,0 +1,22 @@
+# Upload only the Next application and reproducible build inputs.
+# Excludes datasets, test ledgers, operator tools, migrations, local settings and notes.
+/*
+!/src/
+!/public/
+!/package.json
+!/package-lock.json
+!/next.config.ts
+!/tsconfig.json
+!/postcss.config.mjs
+**/.env*
+**/*.pem
+**/*.key
+**/*.log
+**/*.har
+**/*.pfx
+**/*.p12
+**/*.sqlite*
+**/*.db
+**/evaluation.env*
+**/Manual-sign-in-*.html
+**/private-screenshots/**

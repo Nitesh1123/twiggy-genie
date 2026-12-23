@@ -1,4 +1,5 @@
 import { issueToken } from "@/server/auth/evaluation";
+import { rateLimited } from "@/server/limits";
 import { evalSchema } from "@/lib/preferences";
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "private, no-store" };
@@ -42,6 +43,7 @@ export async function POST(request: Request) {
     );
   try {
     const token = await issueToken(parsed.data);
+    if (token === false) return rateLimited();
     if (token) return Response.json({ token }, { headers });
   } catch {
     /* Never forward database details or credentials. */

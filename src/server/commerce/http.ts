@@ -3,6 +3,7 @@ import { resolvePrincipal } from "@/server/auth/principal";
 import type { Code, Operation } from "@/lib/commerce";
 import { execute, failure } from "./service";
 import { reject } from "./store";
+import { limit } from "../limits";
 
 // Next can normalize a loopback IP to localhost in Request.url. Match the actual
 // Host for loopback. Require the configured public origin behind a reverse proxy.
@@ -147,6 +148,8 @@ export async function handle(request: Request) {
         : await currentAccount();
     if (!principal) return reject("unauthorized");
     const get = request.method === "GET";
+    const denied = await limit(principal.userId, get ? "read" : "write");
+    if (denied) return denied;
     if (!get && url.search) reject("invalid_input");
     const body = get ? query(url.searchParams) : await jsonBody(request);
     // A single-line HTTP DELETE cannot be promoted to a whole-cart operation.

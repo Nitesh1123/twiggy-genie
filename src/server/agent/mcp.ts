@@ -7,6 +7,7 @@ import {
   outputs,
   codes,
   type Input,
+  type Menu,
   type Operation,
   type Output,
 } from "@/lib/commerce";
@@ -45,10 +46,13 @@ export async function connect(uid: string, signal: AbortSignal, emit: Emit) {
   const server = createServer(uid);
   const client = new Client({ name: "twiggy-genie-agent", version: "1.0" });
   const steps: ToolTraceStep[] = [];
+  // One client per turn. Reuse only for final display, never to answer a tool call.
+  let displayMenu: Menu | undefined;
   await server.connect(remote);
   await client.connect(local, { signal, timeout: 4000 });
   return {
     steps,
+    displayMenu: () => displayMenu,
     recentOrders: (history = false) => recentOrderIds(uid, history),
     close: async () => {
       await Promise.allSettled([client.close(), server.close()]);
@@ -86,6 +90,7 @@ export async function connect(uid: string, signal: AbortSignal, emit: Emit) {
           throw new ChatError(codes.safeParse(code).data ?? "tool_error");
         }
         const parsed = outputs[op].parse(result.structuredContent) as Output<K>;
+        if (op === "menu") displayMenu = parsed as Menu;
         step.status = "completed";
         return parsed;
       } catch (e) {

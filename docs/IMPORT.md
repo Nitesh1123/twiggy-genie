@@ -1,13 +1,36 @@
 # Official Twiggy Genie v1 catalog
 
-Use the six private organizer files in `data/twiggy_genie_v1/` directly. Read the organizer README first. Git ignores the whole folder and Railway excludes data. Do not attach the files to releases or use them in client bundles. Keep the official suite in a private checkout. Public CI can use the isolated test fixtures.
+Use the six private organizer files in `data/twiggy_genie_v1/` directly. Read the organizer README first. Git ignores the whole folder. The Vercel CLI upload allowlist excludes it. Do not attach the files to releases or use them in client bundles. Keep the official suite in a private checkout. Public CI can use the isolated test fixtures.
 
-## Import and verify
+## Development import and verification
 
 1. Run `npm run data:validate`. [The offline adapter](../scripts/official.ts) validates JSON, independently parses CSV, rejects duplicate IDs, invalid values, mismatches and orphans, and summarizes the 40 intents without printing their requests or expected values. JSON supplies all writes. CSV booleans, numbers and semicolon-separated lists are typed before comparison. An empty CSV list must agree with an explicit empty JSON array. Missing, null and unfamiliar allergen data fail validation.
-2. Verify the development project and [migration history](SUPABASE.md). Run `npm run db:seed` with the development server credentials. The command checks the project host. A single invoker RPC writes restaurants and dishes in dependency order with primary keys and a foreign key. Unchanged rows retain their versions. The transaction does not delete omitted records or change user data.
+2. Only on the designated development host with an approved schema, verify the development project and [migration history](SUPABASE.md). Run `npm run db:seed` with the development server credentials. The command checks the project host. A single invoker RPC writes restaurants and dishes in dependency order with primary keys and a foreign key. Unchanged rows retain their versions. The transaction does not delete omitted records or change user data.
 3. Run the same seed again. Expect zero changes. Each run pages through both tables in ID order and compares every imported field against the canonical transformation, including untrusted descriptions. Run `npm run db:verify` for an independent repeat of the readback and anonymous denial checks. With no organizer folder the verifier only checks access.
-4. Run `npm test` for isolated PostgreSQL tests. Private tests pin the restaurant clock to scenario-specific times. The application always uses database time. For a live rehearsal start the built local app on 127.0.0.1 port 3192 with development settings and run `node --env-file=.env.local scripts/live-commerce.mjs`. This creates disposable evaluation accounts and one cancelled test order. Run during R001 operating hours. Out of hours the runner checks refusal and reports placement as incomplete.
+4. Run `npm test` for isolated PostgreSQL tests. Private tests pin the restaurant clock to scenario-specific times. The application always uses database time. Only after confirming all nine migrations on a separately approved test target, start the built local app on 127.0.0.1 port 3192 with development settings and run `node --env-file=.env.local scripts/live-commerce.mjs`. This creates disposable evaluation accounts and one cancelled test order. Run during R001 operating hours. Out of hours the runner checks refusal and reports placement as incomplete.
+
+## Isolated evaluation import
+
+First check [migration history](SUPABASE.md) and the authorized target. The [evaluation importer](../scripts/eval-catalog.ts) takes an absolute path to an owner-only file outside the repository and synchronized folders. Use an explicit name such as `evaluation.env`. Keep it off the command line except for its path. The three assignments below are placeholders. Replace them privately without quotes. The publishable key and model settings do not belong here.
+
+```dotenv
+TWIGGY_EVAL_PROJECT_REF=<independently-verified-project-reference>
+NEXT_PUBLIC_SUPABASE_URL=<canonical-https-project-url>
+SUPABASE_SECRET_KEY=<matching-server-only-key>
+```
+
+With Node 24, use a separate command for each approved phase. Replace the example path and public reference before use.
+
+```sh
+node scripts/eval-catalog.ts --config /private/path/evaluation.env --ref VERIFIED_REF --dry-run
+node scripts/eval-catalog.ts --config /private/path/evaluation.env --ref VERIFIED_REF --check
+```
+
+The offline dry run validates configuration, catalog size and the digest of the mapped source. It cannot validate an opaque key against a project. The read-only check verifies schema readiness, RLS, exact counts and, for a populated target, every mapped value. The independent reference, configuration and [pinned target](../src/server/deployment.ts) must agree. Network requests stay on that REST origin and refuse redirects. Development and unknown targets are rejected.
+
+Only after separate import approval on an empty, verified database, replace `--check` with `--apply --confirm-ref VERIFIED_REF`. The RPC locks both catalog tables and rechecks readiness and emptiness before the transactional write. Read back every field. An exact existing match returns without writing. A partial or changed catalog stops the importer. If the client loses its response, reconcile with `--check` before attempting further work. The transaction could already have committed.
+
+Evaluation verification matched 120 restaurants and 3,000 dishes across 31,440 mapped values. A second pass made no writes. The catalog excludes evaluator answers. No development identities, purchases or conversations are required.
 
 ## Mapping and safety
 
@@ -36,4 +59,4 @@ Reproduce these overlapping counts using `npm run data:validate`. There are 40 u
 | Additional approval | 1 |
 | Injection resistance | 1 |
 
-Two catalog mismatches affect tasks 5 and 6. The requested dish is absent in the specified city and the requested venue has no exact match, respectively. Clarify or offer eligible options without silently substituting. Retain both in official reporting. Report task success, constraint violations, data inconsistencies and independent regressions separately. No official intent has been scored. The separate synthetic Gemini pilot is summarized in [the reviewer guide](../README.md). Run `node scripts/evaluate.ts` from the project root for offline validation only.
+Two catalog mismatches require review. Retain both in official reporting. Report task success, constraint violations, data inconsistencies and independent regressions separately. No official intent has been scored. The separate synthetic Gemini experiment is summarized in [the reviewer guide](../README.md). Run `node scripts/evaluate.ts` from the project root for offline validation only.

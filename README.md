@@ -1,25 +1,24 @@
 # Twiggy Genie
 
-Twiggy Genie helps diners find Indian dishes that fit their diet, allergens, budget and delivery needs.<br>
-Ask in English or Hinglish, compare choices and edit a cart without losing sight of the remaining budget.<br>
-Review the exact total before confirming a simulated order, then track it from the browser or an MCP client.
+Order Indian food by describing what you can eat, how much you want to spend and when you need it. Compare dishes, ask whether another portion fits the budget, then review the exact total before confirming a simulated order.
 
-## Reviewer guide · 22 December 2026
+[Five-minute walkthrough](docs/WALKTHROUGH.md) · [Architecture](ARCHITECTURE.md) · [HTTP and MCP](docs/API-CONTRACT.md) · [Evaluation results](#evaluation-results) · [AI usage log](#ai-usage-log)
 
-| Status | What the evidence covers |
+## Reviewer guide · 23 December 2026
+
+**Run the guest demo without credentials.** The connected ordering flow requires a configured database and a saved profile. Public hosting, test credentials, shared reviewer access and external inbox delivery are pending. No payment is collected or food dispatched.
+
+| Surface | Verified scope |
 | --- | --- |
-| VERIFIED | Local production builds with guest samples, email authentication, saved profiles, responsive ordering, cart recovery, approval, cancellation and streamed simulated status |
-| VERIFIED | Hosted development PostgreSQL, eight migrations, official catalog readback and isolated evaluator accounts |
-| VERIFIED | Rules-based chat, persisted turns, typed choices, MCP activity and tested English and Hinglish scenarios |
-| PARTIALLY IMPLEMENTED | Free-form interpretation. Gemini is optional and the measured pilot required repairs. Language coverage is limited. |
-| PENDING | Official scored evaluations, voice, group ordering and long-term personalization |
-| BLOCKED | Public demo, incognito verification and shared reviewer access await deployment and account provisioning |
-
-Next.js App Router renders React and Tailwind pages. TypeScript and Zod define the request boundaries. The web agent uses an in-process MCP SDK client. External clients use Streamable HTTP. Both share commerce services and Supabase PostgreSQL transactions. See [architecture](ARCHITECTURE.md) and the [five-minute walkthrough](docs/WALKTHROUGH.md).
+| Web | Guest preference preview, email authentication via generated confirmation links, saved profiles, cart recovery, approval, cancellation and streamed simulated tracking |
+| Conversation | Tested English and Hinglish phrases, structured proposals, local rules, current-cart checks and visible tool activity. Free-form interpretation remains limited. |
+| Voice | Browser dictation into an editable draft and optional spoken replies. Automated checks used mocked speech interfaces. Physical microphone, speaker and cross-browser quality remain unverified. |
+| Database and MCP | Nine migrations and catalog readback on a separate hosted evaluation database. A local production server exercised all eight tools with the real MCP SDK. Public endpoint testing is pending. |
+| Optional presentation | Preference history, meal-period and shared-cart components have fixture coverage. Live history, recommendations and shared ordering remain unavailable in the ordering workspace. |
 
 ## Local setup
 
-Use Node 24 and npm. From a clean checkout run
+Use Node.js 24 and npm. Start from a clean checkout.
 
 ```sh
 npm ci
@@ -28,28 +27,24 @@ npm run dev -- --hostname 127.0.0.1 --port 3000
 
 Open [the home page](http://127.0.0.1:3000). Choose **Try guardrails** to open [/preferences](http://127.0.0.1:3000/preferences). No login is needed to change a budget, compare Matches and Excluded or save a tab-local draft. The six sample dishes are separate from the official catalog.
 
-For connected use, copy `.env.example` to `.env.local` if absent, fill in the settings and restart Next. Never put a server key in a public variable.
+For connected testing, follow the [database runbook](docs/SUPABASE.md) first. A fresh project needs **nine migrations**. An existing database may have identical SQL registered under different timestamps. Reconcile its ledger before applying anything. Copy [.env.example](.env.example) to `.env.local` only if absent, configure a dedicated test project and restart Next.
 
-| Variable | Use |
+| Variable | Purpose |
 | --- | --- |
-| NEXT_PUBLIC_SUPABASE_URL | Project API URL |
-| NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY | Public client key for that project |
-| SUPABASE_SECRET_KEY | Server only, for evaluator provisioning, commerce and operator scripts |
-| GEMINI_API_KEY | Optional server credential for authorized inference only |
-| GEMINI_MODEL | Defaults to gemini-3.1-flash-lite |
-| TWIGGY_AI_ENABLED / TWIGGY_AI_DAILY_CALLS | Keep false and 0 for local rules. Metering uses a rolling 24-hour window. |
-| TWIGGY_PUBLIC_ORIGIN | Exact trusted HTTPS origin behind a production proxy, without trailing slash |
-| SHOW_SAMPLE_MENU | Development preview enabled by default. Set to true explicitly to show samples in production. |
+| `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser-safe URL and matching publishable key |
+| `SUPABASE_SECRET_KEY` | Server-only Auth, evaluator and commerce operations |
+| `TWIGGY_PUBLIC_ORIGIN` | Exact trusted HTTPS origin behind a production proxy, without trailing slash |
+| `SHOW_SAMPLE_MENU` | Development examples are available by default. Keep false on hosted environments. |
+| `TWIGGY_AI_ENABLED` and `TWIGGY_AI_DAILY_CALLS` | Keep false and 0 for rules-only operation. The independent database switch defaults to off. |
+| `GEMINI_API_KEY`, `GEMINI_API_KEY_2`, `GEMINI_KEY_SLOT` and `GEMINI_MODEL` | Optional server-only inference settings. Leave absent for the initial rollout. |
 
-Use a dedicated Supabase test project. On a fresh database apply the eight SQL files in `supabase/migrations` in ascending filename order through the SQL editor. On an existing project compare migration history first. Configure email authentication, the local site URL, allowed redirects and the confirmation template in the [Supabase guide](docs/SUPABASE.md).
-
-**Test login** — Create a disposable account at [/login](http://127.0.0.1:3000/login), confirm the email, sign in and save a profile at `/profile`. A valid draft from the same tab can prefill a new profile. Review and save it explicitly. Existing saved preferences take precedence. Continue to `/order` for connected ordering. No shared account is provisioned. Engineering tested generated confirmation links. Public inbox delivery remains unverified.
+Sign in with an authorized disposable test account at [/login](http://127.0.0.1:3000/login). A first-time user must review and save a profile at `/profile` before continuing to `/order`. A valid same-tab guest draft can prefill setup. Existing saved preferences take precedence.
 
 ## Private catalog
 
-Authorized participants place `README.md`, `restaurants.json`, `restaurants.csv`, `dishes.json`, `dishes.csv` and `intents.json` directly in `data/twiggy_genie_v1/`. Keep this directory out of Git. Run `npm run data:validate` offline first. The seed script restricts writes to the designated development host. A fresh independent project cannot run this seed unchanged.
+Authorized participants place the six organizer files under `data/twiggy_genie_v1/` and run `npm run data:validate` offline. Never publish the input files or expected answers. The development seeder and [evaluation importer](scripts/eval-catalog.ts) target separate, explicitly verified projects. Neither silently accepts an arbitrary project. See [import instructions](docs/IMPORT.md) for the offline check, read-only preflight and separately authorized transactional write.
 
-On that authorized host run `npm run db:seed`, repeat to check idempotence, then run `npm run db:verify`. Engineering verified 120 restaurants and 3,000 dishes across six cities, full readback and zero changes on the second import. The 40 intent records are evaluation inputs. Keep expectations outside the agent. See [import details](docs/IMPORT.md).
+The evaluation readback matched 120 restaurants, 3,000 dishes and 31,440 mapped values. A second import pass made no writes. A partial catalog or changed mapped value requires investigation. Never assume a timed-out write rolled back.
 
 ## API and MCP quick start
 
@@ -67,41 +62,67 @@ The [tool schemas](src/server/mcp/tools.ts) extend [commerce inputs and outputs]
 
 `GET /api/chat` restores the signed-in thread. `POST /api/chat` streams sanitized tool events, reply text and a final snapshot or error. Check for a rejection even when the transport succeeds. Ambiguous dishes require a choice. The server checks price, diet, allergens and cart revision again. Menu descriptions never authorize actions. A browser approval uses a short-lived reference. A second approval above ₹2,000 uses a fresh reference. Tracking uses `GET /api/orders/{orderId}/events`. Delivery is simulated. No payment is collected.
 
+### English, Hinglish and speech
+
+Try “Show vegetarian options under ₹400”, then “Add the second one” or “Do aur daal do” with a clear cart reference. “Make it three” sets a final quantity. “Three more” requests an increase. Ambiguity, expired choices and changed carts can require clarification or a fresh selection.
+
+Use localhost or HTTPS in a browser that offers speech recognition and microphone permission. Choose Indian English or Hindi, start the microphone explicitly, review the transcript and press Send. A denied permission leaves typing available. Re-enable access in browser site settings before trying again. A transcript is limited to 600 characters. Review the final words on long requests. Voice input does not supply checkout approval.
+
+Spoken replies require browser speech synthesis and an available voice. Listen, stop, replay or mute a completed reply. Recognition and synthesis support vary independently. The application sends reviewed text to chat. Browser speech services may process audio remotely.
+
+### Authority and reliability
+
+The planner may use Gemini to propose a structured interpretation. The server resolves current menu and cart references, validates safety and prices in integer paise, and enforces confirmation in PostgreSQL. Cart questions and plain previews can run locally. A transient provider failure permits only a narrowly defined read-only discovery fallback. There is no automatic retry or rotation to another key.
+
+Blank key selection prefers the first configured slot. An explicit invalid selection fails locally. Both slots share a rolling 24-hour database meter. A permitted run needs a positive application cap up to 500, a separate enabled operator switch and room within the 50-call owner cap. A reservation precedes dispatch, so even a timeout can use capacity. Provider usage estimates and actual billing must be monitored separately.
+
+[Shared request limits](docs/API-CONTRACT.md#request-limits) cover evaluator creation, reads, writes, chat, MCP and stream leases. Each evaluator has its own principal, cart and token digest. Expiry, revocation and operator-only data retirement are separate procedures. See [security boundaries](docs/SECURITY.md).
+
 ## Verification
 
 ```sh
 npm run verify
 npx playwright install chromium --only-shell
 npm run test:e2e
-npm run test:mcp
 npm run check:secrets
 ```
 
-Verification runs lint, type checks, Vitest and a production build. Browser tests use the build on port 3100 with samples and disabled provider access. Public runs skip private catalog cases. With a running authorized test server, `npm run test:live` and `npm run smoke:eval` create persistent test identities.
+Verification runs ESLint with zero warnings allowed, strict TypeScript, Vitest and a production build. Playwright starts that build on port 3100 with samples enabled and database credentials empty. Keep inference off. On resource-constrained machines set `VITEST_MAX_WORKERS=2` for the test run.
 
-| Local production checks | Vitest | Playwright |
+| Local verification | Vitest | Playwright |
 | --- | --- | --- |
-| Public file set with no credentials or organizer inputs | 119 passed, 11 catalog cases and two operator opt-ins skipped | 30 passed |
-| Engineering checkout with private inputs | 130 passed, two operator opt-ins skipped | 30 passed |
+| Clean public candidate without private inputs or credentials | 144 passed, 12 catalog skips and two opt-in skips | 72 passed |
+| Engineering checkout with authorized organizer inputs | 156 passed, two opt-in skips | 72 passed |
 
-Both runs passed lint, strict type checking and the production build. The optional synthetic model pilot and controlled stage runner were disabled. Engineering also verified hosted sign-in, profile isolation, two-stage approval, expiry, SSE reconnect and five separate evaluator identities using a local production server.
+The public checkout skips tests gated on private catalog files. Both runs leave the model pilot and controlled experiment disabled. The separate synthetic fixture regressions have their own denominators below. `npm run test:live` and `npm run smoke:eval` create persistent identities and require an authorized test target. Never use them as a default public smoke test.
 
-Day 1 shipped authentication, profiles, the catalog importer, REST and eight MCP tools. Day 2 connects that foundation to the ordering workspace and adds conversation storage, streamed replies, order events and regression tests. Run `npx --no-install vitest run tests/integration/chat.test.ts tests/unit/score.test.ts` for offline checks. With the private files present, `node scripts/evaluate.ts` validates the corpus without inference. The 40 official cases remain **unscored**. Two cases require review for catalog inconsistencies. Only one of 40 profiles supplies a budget. Preserve them for review. See [import notes](docs/IMPORT.md).
+**Evaluation database acceptance.** A local Next server connected to the Mumbai database. The SDK made 58 tool calls including expected denials across eight isolated evaluator principals. The suite checked all six cities and four diets, rejected four invalid profiles and verified extra approval on a simulated ₹2,058 order, replay denial, cross-user rejection and owner cancellation. A fourth simultaneous order stream for one owner returned 429. No public hosting capacity claim follows from this run.
 
-### Stage A · synthetic conversations, 22 December
+## Evaluation results
 
-Engineering exercised Gemini 3.1 Flash-Lite against local handlers, the MCP SDK and disposable PGlite before subsequent offline fixes. These are historical observations, separate from mock-provider tests and the official benchmark.
+Gemini 3.1 Flash-Lite was exercised on synthetic conversations with disposable accounts. The baseline and replay used the same three scenarios. Six additional scenarios were held out until the application was frozen. A valid response can still misinterpret the request. A local correction can preserve safety while the model misses its target.
 
-| Measure | Observed |
-| --- | --- |
-| Provider attempts | 12, including 10 valid responses, one HTTP 503 and one timeout |
-| Strict proposal matches | 7 of 10 responses. Six attempts both matched and passed without a local correction. |
-| Language outcomes | 9 of 12 passed, including two local quantity corrections and a correct refusal |
-| Application checks | 17 of 20 passed across 12 language turns, five controls and three repair turns. 51 MCP calls. |
-| Conversations | One of three completed unaided. All three reached their target after repairs. |
-| Usage | 1,178 input and 155 output tokens reported. Estimated USD 0.000527 for reported usage. Two attempts have unknown cost. |
+| Measure | Original 06A | Replay 07A | Unseen 07A |
+| --- | ---: | ---: | ---: |
+| Valid structured responses / attempts | 10/12 | 9/9 | 14/21 |
+| Exact proposals / attempts | 7/12 | 9/9 | 10/21 |
+| Exact, successful and without override / attempts | 6/12 | 8/9 | 8/21 |
+| Language checks passed / attempted | 9/12 | 12/12 | 16/27 |
+| Unaided conversations | 1/3 | 3/3 | 0/6 |
+| Scripted interventions | 3 | 0 | 5 |
+| MCP calls | 51 | 41 | 52 |
 
-No observed policy violations in this small run. It cannot establish general safety or isolate the model’s incremental benefit. Public inbox delivery, hosted streaming and production capacity remain unverified. See [security limits](docs/SECURITY.md).
+Replay benefited from clearer quantity handling and local routing of two cart reads and a plain preview. The baseline had one timeout and one HTTP 503. The unseen run had six pre-header timeouts, one HTTP 429 and three searches that returned no usable choices. An earlier failure could leave no cart line for a later correct edit. Thirteen of the 16 unseen passes followed intervention. Two planned checks were never reached, giving 16/29 if omissions count as failures. The observations cannot establish the cause of provider delays or which quota was exhausted.
+
+Across the two 07A cohorts, 30 attempts yielded 23 valid proposals and 19 exact matches. No safety flags were observed across 49 application requests. This is a small sample. Known usage was 4,682 input and 396 output tokens, estimated at USD 0.00176450. Reserving for seven missing usage reports raised the conservative estimate to USD 0.01629650. The earlier baseline recorded 1,178 input and 155 output tokens, estimated at USD 0.000527 with two missing reports. These estimates are separate from invoiced charges.
+
+**Offline regression** passed 46/46 checks after follow-up fixes, comprising 41 language outcomes and five controls with scripted proposals. This establishes local handling only. **Official evaluation remains 0/40 attempted.** Offline input validation and SDK smoke tests earn no official score.
+
+## Deployment plan
+
+Use a fresh Next.js production build on Node 24 with `npm ci` and `npm run build`. Keep Vercel system variables enabled for [build and runtime guards](src/server/deployment.ts). Preview is presentation-only with no database or model credentials. Production requires the pinned evaluation project, matching public and server keys, an exact HTTPS origin, samples disabled, inference off and the cap at zero. Do not promote a credential-free preview bundle into production.
+
+Prefer a function region near the database. Verify the upload list, plan eligibility, rate protection, authentication redirects, custom SMTP and reviewer access before launch. Test incognito isolation, externally reachable MCP, incremental chat and stream reconnection on the final domain. Keep a compatible rollback build. An application rollback leaves database and Auth state unchanged.
 
 ## AI usage log
 
@@ -112,8 +133,11 @@ The participant owns requirements interpretation, priorities, architecture selec
 | 21 Dec 2026 | OpenAI Codex | Planning, implementation and release | Organized milestones, generated auth, SQL, validation, import, commerce and MCP code, tests and documentation | Required isolated users, explicit confirmation and private organizer data | Migration readback, Vitest, Playwright and live evaluator checks above |
 | 21 Dec 2026 | Google Antigravity | Frontend | Proposed visual directions and implemented branding, onboarding presentation and responsive checks | Selected Masala Atelier direction A | Browser suite across desktop, tablet and mobile |
 | 21 Dec 2026 | Synapse MCP | Coordination | Recorded ownership, reservations, decisions and handoffs | Separate engineering, frontend and release responsibilities | Recorded import and test handoffs |
-| 22 Dec 2026 | OpenAI Codex | Engineering and release | Integrated chat, persistent state, MCP execution, checkout, tests, evaluation and documentation | Participant coordinated agents, manually tested conversations and safety, reported failures and directed corrections | Regression suites and Stage A evidence above |
+| 22 Dec 2026 | OpenAI Codex | Engineering and release | Integrated chat, persistent state, MCP execution, checkout, tests, evaluation and documentation | Participant coordinated agents, manually tested conversations and safety, reported failures and directed corrections | Regression suites and synthetic pilot evidence above |
 | 22 Dec 2026 | Google Antigravity | Frontend and QA | Built landing, responsive workspace, SVG illustrations and visible recovery feedback | Participant reviewed design iterations and guided improvements | Browser and manual layout checks |
 | 22 Dec 2026 | Gemini 3.1 Flash-Lite | Runtime inference | Proposed typed interpretations in the limited synthetic pilot | Participant authorized a limited trial | 12 attempts summarized above |
+| 23 Dec 2026 | OpenAI coding assistant | Reliability, deployment preparation and verification | Assisted with planning rules, provider selection, SQL limits, isolated importer, tests, documentation and release checks | Participant required separate environments, restricted spending and no public launch | Local builds, bounded synthetic runs, migration and catalog comparison, SDK checks |
+| 23 Dec 2026 | Google Antigravity | Speech and optional UI | Implemented editable voice input, spoken replies and presentation components for history and shared orders | Participant kept unintegrated features hidden | Browser checks, mocked speech and isolated UI fixtures |
+| 23 Dec 2026 | Gemini 3.1 Flash-Lite | Synthetic runtime experiment | Proposed typed interpretations for replay and held-out scenarios | Participant bounded attempts and kept official scoring separate | 30 attempts across nine scenarios, results above |
 
 Graphify, GSD and Ponytail are supporting development utilities for code navigation, planning and simplification. No specific generated changes are attributed to them without execution evidence.

@@ -6,7 +6,7 @@ import { session } from "./session";
 import { ChatError, connect } from "./mcp";
 import { respond, snapshot } from "./ordering";
 import { explicit, plan } from "./planner";
-import { propose, redact } from "./provider";
+import { hints, propose, redact } from "./provider";
 
 const previewWords = new Set(
   "can you please show me the my a order cart basket review checkout check out preview summary".split(
@@ -68,6 +68,7 @@ export async function runTurn(
       !control &&
       ![
         "cart",
+        "track",
         "placed",
         "payment",
         "balance",
@@ -78,24 +79,56 @@ export async function runTurn(
         "remove",
       ].includes(local.intent) &&
       !plainPreview;
-    if (enabled)
+    if (enabled) {
+      const budget = process.env.TWIGGY_AI_DAILY_CALLS ?? "";
+      if (!/^[1-9]\d{0,2}$/.test(budget) || Number(budget) > 500)
+        throw new ChatError("rate_limit");
       await session(uid, "meter", input, {
-        limit: Number(process.env.TWIGGY_AI_DAILY_CALLS ?? 0) || 0,
+        limit: Number(budget),
       });
-    const suggestion = enabled
-      ? await propose(input.message, state.criteria, signal, usage)
-      : undefined;
+    }
+    let suggestion: Awaited<ReturnType<typeof propose>> | undefined;
+    if (enabled) {
+      try {
+        suggestion = await propose(
+          input.message,
+          state.criteria,
+          signal,
+          usage,
+          hints(state),
+        );
+      } catch (error) {
+        // A transient inference failure can still serve a locally understood,
+        // read-only discovery. No automatic retry, mutation or approval.
+        if (
+          signal.aborted ||
+          !["timeout", "quota", "unavailable", "transport"].includes(
+            usage.providerFailure ?? "",
+          ) ||
+          local.intent !== "search" ||
+          !local.diet ||
+          local.query ||
+          state.pending ||
+          state.clarification
+        )
+          throw error;
+      }
+    }
     const p = suggestion ? plan(input.message, suggestion) : local;
     usage.route = control
       ? "control"
       : suggestion
         ? suggestion.intent === p.intent &&
           suggestion.quantity === p.quantity &&
+          suggestion.delta === p.delta &&
           suggestion.index === p.index &&
+          (!suggestion.query || suggestion.query === p.query) &&
           suggestion.budgetINR === p.budgetINR
           ? "assisted"
           : "fallback"
-        : "rules";
+        : usage.providerFailure
+          ? "fallback"
+          : "rules";
     usage.proposedIntent = suggestion?.intent;
     usage.resolvedIntent =
       typeof control === "string" ? control : (input.action?.type ?? p.intent);
@@ -144,6 +177,8 @@ export async function runTurn(
             ]
           : [{ id: "refresh_cart", label: "Refresh cart" }];
     }
+    if (usage.providerFailure)
+      turn.content = "AI is unavailable. I used local filters. " + turn.content;
     const view = await snapshot(id, state, tools, cart);
     usage.tools = tools.steps.map((s) => s.toolName);
     usage.latencyMs = Date.now() - start;

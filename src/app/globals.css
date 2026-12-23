@@ -398,6 +398,33 @@ dialog.ma-dialog::backdrop {
   animation: ma-status-pulse 2.6s ease-in-out infinite;
 }
 
+@keyframes ma-voice-wave {
+  0%,
+  100% {
+    transform: scaleY(0.42);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.ma-voice-bar {
+  transform-origin: bottom;
+  animation: ma-voice-wave 0.9s ease-in-out infinite;
+}
+
+.ma-voice-bar-2 {
+  animation-delay: 0.16s;
+}
+
+.ma-voice-bar-3 {
+  animation-delay: 0.32s;
+}
+
+.ma-voice-bar-4 {
+  animation-delay: 0.48s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

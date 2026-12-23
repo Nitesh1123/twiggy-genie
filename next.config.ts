@@ -1,4 +1,6 @@
 import type { NextConfig } from "next";
+import { checkDeployment } from "./src/server/deployment.ts";
+checkDeployment(process.env);
 const config: NextConfig = {
   agentRules: false,
   experimental: { agentUpgrade: false },

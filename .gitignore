@@ -40,3 +40,8 @@ supabase/.branches/
 *.p12
 *.pfx
 *.har
+# Operator-only configuration and generated authentication artifacts
+evaluation.env
+evaluation.env.*
+Manual-sign-in-*.html
+/private-screenshots/

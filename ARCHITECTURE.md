@@ -1,11 +1,15 @@
 # Twiggy Genie architecture
 
-## Application · verified in development
+## Application and trust boundaries
 
 ```mermaid
 flowchart LR
   Browser --> Pages[Next.js pages and server actions]
+  Mic[Optional browser speech] --> Draft[Editable text draft]
+  Draft -->|Explicit Send| Pages
   Pages --> Agent[Authenticated chat]
+  Agent --> Admission[PostgreSQL admission and model reservations]
+  Admission --> PG
   Agent --> SDK[In-process MCP client and tools]
   SDK --> Core
   Agent --> Threads[Private threads and requests]
@@ -14,8 +18,9 @@ flowchart LR
   Pages -->|customer session| Profiles[Profiles under RLS]
   Client[External client] --> REST[Commerce HTTP]
   Client --> MCP[POST /mcp]
-  REST --> Core[Shared commerce service]
-  MCP --> Core
+  REST --> Gate[Resolve principal and reserve capacity]
+  MCP --> Gate
+  Gate --> Core[Shared commerce service]
   Profiles --> PG[(PostgreSQL)]
   Core -->|service RPCs| PG
 ```
@@ -44,7 +49,7 @@ erDiagram
   ORDERS ||--|{ ORDER_STATUS_HISTORY : records
 ```
 
-Auth users live outside the 12 public tables. The [first three migrations](supabase/migrations/) establish the schema, import and ownership protections. Four commerce migrations extend the catalog, reads, cart and checkout. The [eighth migration](supabase/migrations/20261221174356_agent_sessions.sql) adds two RLS tables in twiggy_private with browser grants revoked. Composite references bind confirmations to the same owner and total. The placement transaction supplies the first line and history event. RLS protects ordinary clients. Privileged operations still need explicit owner checks because the service role can bypass RLS.
+Auth users live outside the 12 public tables. The [first three migrations](supabase/migrations/) establish the schema, import and ownership protections. Four commerce migrations extend the catalog, reads, cart and checkout. The [eighth migration](supabase/migrations/20261221174356_agent_sessions.sql) adds two RLS tables in twiggy_private with browser grants revoked. The [ninth migration](supabase/migrations/20261223104100_deployment_guards.sql) adds traffic reservations and the operator inference switch. All 12 public and four private application relations have RLS in the evaluation database. Composite references bind confirmations to the same owner and total. The placement transaction supplies the first line and history event. RLS protects ordinary clients. Privileged operations still need explicit owner checks because the service role can bypass RLS.
 
 ## Authentication · verified generated-link flow
 
@@ -78,6 +83,7 @@ flowchart LR
   V -->|valid| R[32 random bytes]
   R --> RPC[issue_eval with SHA-256 digest and profile]
   RPC -->|success| T[Return opaque token once]
+  RPC -->|quota reached| Limited[429]
   RPC -->|failure| F[503]
   T --> Lookup[Bearer digest lookup]
   Lookup --> Check{Unexpired and unrevoked}
@@ -165,11 +171,47 @@ sequenceDiagram
 
 [POST /api/chat](src/app/api/chat/route.ts) authenticates before parsing the strict body. The service-only RPC locks one thread per owner, rejects foreign thread IDs, duplicate request IDs and concurrent turns, and allows up to 20 starts per minute per owner. A 60-second lease spans work outside the database transaction. Beginning a turn removes stored approval until the lease holder safely finishes. State retains the latest 24 turn entries. Request IDs accumulate separately and need a retention plan.
 
-[runTurn](src/server/agent/chat.ts) checks typed controls and [local intent rules](src/server/agent/planner.ts) first. Cart questions and simple previews can bypass inference. With both gates open, a rolling daily meter limits attempts. [Gemini](src/server/agent/provider.ts) receives filtered context and proposes one structured action. A schema validates the result. A local override of intent, quantity, index or budget counts as fallback. A timeout or invalid response is surfaced as an error. The provider timeout is 10 seconds within a 35-second turn budget.
+[runTurn](src/server/agent/chat.ts) checks typed controls and [local intent rules](src/server/agent/planner.ts) first. Cart questions and simple previews can bypass inference. When the application permits inference, the database must also allow a reservation within the rolling budget. [Gemini](src/server/agent/provider.ts) receives filtered context and proposes one structured action. A schema validates the result. A local override of intent, quantity, index or budget counts as fallback. After a transient provider failure, an understood diet search with no free-text query, pending approval or clarification may continue read-only. Other failures, including invalid proposals, surface as errors. There is no automatic provider retry or credential switch. The provider timeout is 10 seconds within a 35-second turn budget.
 
 Treat user messages, model proposals and catalog strings as untrusted. Redaction is best effort. The model has no credentials for checkout. [References](src/server/agent/references.ts) map opaque choices to server records. Recommendations expire after five minutes. Cart reads precede discovery changes, so a budget question cannot accidentally rerun a stale search. Explicit heat filters require known values. A preference for new dishes cannot silently rewrite existing lines.
 
 [connect](src/server/agent/mcp.ts) links an SDK client to a user-bound server via InMemoryTransport, avoiding a loopback HTTP hop. A turn allows up to eight tool invocations. The same tool definitions serve external clients. The shared service verifies safety and prices before writes, then SQL compares locked versions. The chat lease and the checkout transaction protect different operations.
+
+### From language to a safe edit
+
+[Language rules](src/server/agent/language.ts) distinguish setting a total from a signed change. With two portions, “make it three” sets three and “three more” requests five. The server resolves an ordinal against fresh choices and checks the current cart line and revision before editing. Ambiguous references ask for clarification. A price tie cannot silently select a winner. A prior display read can help render the current turn. It cannot authorize a write.
+
+The model receives the redacted request and compact state hints such as active option count, cart presence, clarification and pending phase. It proposes structured fields. The server selects tools, resolves IDs and checks availability, dietary constraints, allergens and integer paise. Proposal match, server correction and persisted outcome are separate measurements.
+
+### Browser speech
+
+The [voice session](src/components/ordering/use-voice-session.ts) starts recognition only after a gesture. A session counter invalidates stale callbacks. Cancel preserves the draft and Stop can complete an utterance. The [speech helpers](src/components/ordering/speech.ts) map errors, merge text into a 600-character draft and sanitize completed replies for playback. The existing Send path submits text. The server receives no microphone recording or voice-specific approval flag. The browser may rely on an external speech service.
+
+### One admission decision across workers
+
+```mermaid
+sequenceDiagram
+  participant W as API worker
+  participant P as PostgreSQL
+  participant S as Commerce service
+  W->>P: Verified owner and request category
+  P->>P: Transaction lock per category
+  P->>P: Expire old rows and count owner plus total
+  alt Capacity available
+    P->>P: Record timestamp and optional stream ticket
+    P-->>W: Admit
+    W->>S: Validate business action and current state
+  else Capacity exhausted
+    P-->>W: Deny
+    W-->>W: Return 429 before business writes
+  end
+```
+
+[Route limits](src/server/limits.ts) depend on a shared rolling record of admissions. Two workers racing for the last slot cannot both reserve it under the same lane lock. A later failed business action can still consume capacity. Unavailable or malformed limiter responses fail closed. The category lock trades throughput for a consistent combined count. Test contention with real concurrency. Local embedded PostgreSQL serializes operations. [Policy and response details](docs/API-CONTRACT.md#request-limits) include the separate anonymous issuer and active stream caps.
+
+### Bounding optional model usage
+
+The [key selector](src/server/agent/gemini.ts) chooses one server credential before dispatch. A valid application flag and cap, the database singleton and both owner and combined limits must permit a paid call. The original session meter marks a request once before the network call. A timeout can consume capacity without producing usage metadata. Both key slots share one budget. Clearing the operator gate stops new reservations. A dispatched call may still finish. Monitor actual billing separately.
 
 ## Streaming and recovery
 
@@ -177,6 +219,12 @@ The [workspace](src/app/order/workspace.tsx) reads newline-delimited JSON. Tool 
 
 [Order events](src/app/api/orders/[orderId]/events/route.ts) authenticate and validate the ID before opening SSE. The server calls track_order up to five times at seven-second intervals and advertises a three-second reconnect. Terminal states stop tracking. One-way SSE keeps browser reconnection simple but still incurs polling and requires proxy buffering and timeout checks.
 
+## Deployment and data isolation
+
+The [same check](src/server/deployment.ts) runs at Next configuration and server initialization. It relies on Vercel system environment signals. A preview can render presentation without data credentials. Production needs a fresh build, the pinned evaluation URL, a matching public and server key pair, and the exact HTTPS origin. Key syntax alone cannot prove ownership. Verify the pair through an authorized read. The isolated [importer](scripts/eval-catalog.ts) refuses unknown targets, checks the mapped digest and rechecks emptiness under locks. The [runbook](docs/SUPABASE.md) explains how to compare existing migration payloads before trusting filename versions.
+
+Serverless workers cannot rely on sticky sessions. The database owns leases and revisions. An abandoned stream ticket expires after 60 seconds. Stream start limits still count a closed connection. Check buffering, reconnection, request lifetimes and upstream protections on the actual public host. Rolling the application back leaves database and Auth state intact.
+
 ## Evaluation boundaries
 
-[Offline scoring tests](tests/unit/score.test.ts) check the scorer. Mock responses exercise routing without measuring a model. The [historical pilot](README.md) compared proposed fields and observed outcomes separately. Controls and repairs count as application turns. Report missing provider usage separately. [Official evaluation](scripts/evaluate.ts) validates private inputs offline by default. Its live path needs separate approval. Keep expected answers in the scorer and inspect inconsistent cases before interpreting any aggregate.
+[Offline scoring tests](tests/unit/score.test.ts) check the scorer. Mock responses exercise routing without measuring a model. The [synthetic experiments](README.md#evaluation-results) compared proposed fields and observed outcomes separately. Controls and repairs count as application turns. Report missing provider usage separately. [Official evaluation](scripts/evaluate.ts) validates private inputs offline by default. Its live path needs separate approval. Keep expected answers in the scorer and inspect inconsistent cases before interpreting any aggregate.

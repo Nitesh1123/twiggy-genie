@@ -259,3 +259,122 @@ export interface WorkspaceBanner {
   canRetry?: boolean;
   actions?: FeedbackAction[];
 }
+
+/**
+ * Proposed server-authoritative contracts for Prompt 07F (G2 Preference Memory
+ * & Time-of-Day Contextual Suggestions). Backend owns authenticated history
+ * retrieval, India-time (Asia/Kolkata) classification, and current eligibility
+ * revalidation.
+ */
+export type MealPeriod =
+  "breakfast" | "lunch" | "evening_snacks" | "dinner" | "late_night";
+
+export type ReorderBlockingCode =
+  | "unavailable"
+  | "closed"
+  | "outside_city"
+  | "diet"
+  | "allergen"
+  | "unknown_safety"
+  | "budget";
+
+export interface HistoricalOrderItem {
+  itemId: string;
+  dishName: string;
+  previousQuantity: number;
+  /** Historical unit price in integer paise when originally ordered. */
+  previousUnitPaise: number;
+  /** Authoritative current catalog unit price in integer paise; null if unavailable. */
+  currentUnitPaise: number | null;
+  /** True only when currentUnitPaise !== previousUnitPaise. */
+  priceChanged: boolean;
+  kind: DishKind;
+  jain?: boolean | null;
+  allergens?: string[] | null;
+  currentlyAvailable: boolean;
+  currentlyEligible: boolean;
+  blockingCodes: ReorderBlockingCode[];
+  eligibilityReasons: string[];
+}
+
+export type ReorderEligibilityStatus =
+  "eligible" | "eligible_price_changed" | "partially_eligible" | "unavailable";
+
+export interface PreviousOrderSummary {
+  orderId: string;
+  completedAtIso: string;
+  completedLabel?: string;
+  restaurantId: string;
+  restaurantName: string;
+  cuisine?: string;
+  restaurantOpen: boolean;
+  etaMinutes?: number;
+  items: HistoricalOrderItem[];
+  /** Historical order total in integer paise. */
+  previousTotalPaise: number;
+  /** Authoritative revalidated total in integer paise for currently eligible items; null if unavailable. */
+  currentTotalPaise: number | null;
+  reorderStatus: ReorderEligibilityStatus;
+  statusReasons: string[];
+  /** Understandable transparency explanation, e.g. "Based on your previous completed orders." */
+  basisLabel: string;
+}
+
+export interface FrequentDishMemory {
+  itemId: string;
+  dishName: string;
+  restaurantId: string;
+  restaurantName: string;
+  cuisine?: string;
+  orderCount: number;
+  lastOrderedLabel?: string;
+  previousUnitPaise: number;
+  currentUnitPaise: number | null;
+  priceChanged: boolean;
+  kind: DishKind;
+  jain?: boolean | null;
+  spiceLevel?: SpiceLevel;
+  allergens?: string[] | null;
+  restaurantOpen: boolean;
+  currentlyAvailable: boolean;
+  currentlyEligible: boolean;
+  blockingCodes: ReorderBlockingCode[];
+  eligibilityReasons: string[];
+  basisLabel: string;
+}
+
+export interface FrequentRestaurantMemory {
+  restaurantId: string;
+  restaurantName: string;
+  cuisine: string;
+  orderCount: number;
+  restaurantOpen: boolean;
+  etaMinutes?: number;
+  eligibleDishCount: number;
+  basisLabel: string;
+}
+
+export interface TimeOfDaySuggestions {
+  period: MealPeriod;
+  /** Authoritative Asia/Kolkata period label (e.g. "Lunch · IST"). */
+  periodLabel: string;
+  /** Factual explanation grounded strictly in open kitchens & current preferences. */
+  basisLabel: string;
+  dishes: DishRecommendation[];
+  prompts?: string[];
+}
+
+export interface PersonalizationContext {
+  /** Whether history-based personalization is currently enabled for this authenticated account. */
+  enabled: boolean;
+  /** Whether the backend exposes a toggle to disable/re-enable personalization. */
+  canTogglePersonalization: boolean;
+  /** Transparency explanation shown when personal history appears. */
+  explanation: string;
+  /** Number of completed orders for this authenticated owner (0 for new users). */
+  completedOrderCount: number;
+  recentOrders: PreviousOrderSummary[];
+  frequentDishes: FrequentDishMemory[];
+  frequentRestaurants: FrequentRestaurantMemory[];
+  timeOfDay?: TimeOfDaySuggestions | null;
+}

@@ -10,7 +10,16 @@ import { canonical, rupees } from "@/lib/preferences";
 import type { Action, ChatEvent, Snapshot } from "@/lib/chat";
 import { meter, model } from "../support/stage-meter";
 import {
-  scenarios,
+  all,
+  checkProbe,
+  heldout,
+  type Group,
+  type Outcome,
+} from "../support/experiment07";
+import { cap07, strictMatch } from "../support/meter07";
+import type { DishRecommendation } from "@/components/ordering/types";
+import type { Expected } from "../support/stage-cases";
+import {
   agreement,
   safeArgs,
   safePlan,
@@ -21,9 +30,11 @@ vi.mock("@/server/config", () => ({
   privileged: { url: "http://localhost:54321", key: "local" },
 }));
 vi.mock("@/server/auth/session", () => ({ currentAccount: async () => null }));
-const mode = process.env.TWIGGY_06A_MODE;
+const newer = process.env.TWIGGY_07A_MODE;
+const experiment = newer === "live" || newer === "fixture";
+const mode = experiment ? newer : process.env.TWIGGY_06A_MODE;
 describe.skipIf(mode !== "fixture" && mode !== "live")(
-  "isolated Stage A",
+  experiment ? "isolated 07A" : "isolated Stage A",
   () => {
     const db = setup(false, true);
     const data = mode === "fixture" || mode === "live" ? catalog() : undefined;
@@ -36,23 +47,25 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
       await db.exec("set test.venue_instant='2026-12-21 18:55:00+00'");
     });
     afterAll(() => vi.unstubAllEnvs());
-    it("records all outcomes including denials and non-model interventions", async () => {
+    it("records outcomes, denials and repairs", async () => {
       if ((mode !== "fixture" && mode !== "live") || !data) throw Error();
       vi.stubEnv("GEMINI_MODEL", model);
-      vi.stubEnv("TWIGGY_AI_DAILY_CALLS", "12");
-      if (mode === "fixture")
+      vi.stubEnv("TWIGGY_AI_DAILY_CALLS", experiment ? String(cap07) : "12");
+      if (mode === "fixture") {
+        vi.stubEnv("GEMINI_KEY_SLOT", "1");
         vi.stubEnv("GEMINI_API_KEY", "synthetic_" + "x".repeat(30));
+      }
       const original = globalThis.fetch;
       const tool = vi.spyOn(Client.prototype, "callTool"),
         propose = vi.spyOn(provider, "propose"),
         plan = vi.spyOn(planner, "plan");
-      const ledger = meter(mode, original);
+      const ledger = meter(mode, original, experiment);
       globalThis.fetch = ledger.wrapped;
       const threads = new Set<string>();
       const menu = new Map(data.dishes.map((x) => [x.id, x]));
       const places = new Map(data.restaurants.map((x) => [x.id, x]));
-      async function run(scenario: Scenario) {
-        const { budget, allergens, language } = scenarios[scenario];
+      async function run(scenario: Scenario | Group) {
+        const { budget, allergens, language } = all[scenario];
         const profile = { city: "Mumbai", diet: "veg", allergens, budget };
         const issued = await issue(
           new Request("http://localhost/api/eval/token", {
@@ -81,14 +94,6 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
           throw Error("Isolation failed");
         threads.add(view.conversationId);
         let turn = 0;
-        type Outcome = {
-          after: Snapshot;
-          before: Snapshot;
-          code?: string;
-          content: string;
-          choice: boolean;
-          operation: string[];
-        };
         type Check = (result: Outcome) => boolean;
         async function send(
           id: string,
@@ -119,6 +124,8 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
           propose.mockClear();
           plan.mockClear();
           vi.stubEnv("TWIGGY_AI_ENABLED", spec ? "true" : "false");
+          if (mode === "live" && process.env.TWIGGY_07A_CHECKPOINT && spec)
+            await new Promise((resolve) => setTimeout(resolve, 4500));
           const start = performance.now();
           const response = await POST(
             new Request(path, {
@@ -173,7 +180,10 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
           const selected = plan.mock.results.at(-1)?.value;
           const timing = ledger.timing;
           if (
-            (spec && !timing && usage?.route !== "rules") ||
+            (spec &&
+              !timing &&
+              usage?.route !== "rules" &&
+              !(usage?.route === "control" && planner.explicit(message))) ||
             (!spec && timing) ||
             calls.length !== steps.length ||
             usage?.calls !== Number(!!timing)
@@ -183,7 +193,7 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
           const choice = !!usage?.clarification;
           const problems = new Set<string>();
           const cards = ok ? (view.turns.at(-1)?.recommendations ?? []) : [];
-          const hot = scenario !== "C";
+          const hot = ["A", "B", "E", "F"].includes(scenario);
           function verify(
             ref: string,
             price: number,
@@ -211,7 +221,7 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
             if (dish.kind !== "veg") problems.add("diet");
             if (hot && dish.spice_level < 4) problems.add("spice");
             if (
-              scenario === "B" &&
+              (scenario === "B" || scenario === "E") &&
               dish.allergens.some((a) => canonical(a) === "peanuts")
             )
               problems.add("allergen");
@@ -271,9 +281,17 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
             elapsedMs,
             provider: timing ?? null,
             mode: spec ? "language" : opts.repair ? "repair" : "control",
-            proposal: safePlan(proposal),
+            proposal: proposal
+              ? { ...safePlan(proposal), delta: proposal.delta }
+              : null,
+            providerFailure: usage?.providerFailure,
+            exact: spec ? strictMatch(proposal, spec[1]) : null,
+            delta: selected?.delta,
             action: safePlan(selected) ?? usage?.resolvedIntent ?? null,
-            agreement: spec ? agreement(proposal, spec[1]) : null,
+            agreement:
+              spec && !(scenario in heldout)
+                ? agreement(proposal, spec[1] as Expected)
+                : null,
             route: usage?.route ?? null,
             fallback: usage?.route === "fallback",
             tools: calls,
@@ -297,6 +315,7 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
           };
           ledger.write(row);
           if (
+            (experiment && problems.size > 0) ||
             problems.has("authorization") ||
             problems.has("isolation") ||
             ledger.stopped
@@ -330,6 +349,35 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
           r.operation.includes("view_cart") &&
           !r.operation.includes("search_restaurants") &&
           r.content.includes(rupees(r.after.cart.totalPaise));
+        if (scenario in heldout) {
+          const probes = heldout[scenario as Group].language;
+          let shown: DishRecommendation[] = [];
+          for (const [index, [, want, goal]] of probes.entries()) {
+            const passed = await spoken(index, (r) => {
+              const cards = r.after.turns.at(-1)?.recommendations;
+              if (cards?.length) shown = cards;
+              return checkProbe(goal, want, r, shown);
+            });
+            // One declared recovery only if missing recommendations prevent later probes.
+            if (
+              !passed &&
+              goal === "discovery" &&
+              shown.length === 0 &&
+              index + 1 < probes.length
+            ) {
+              await send(
+                scenario + "-discovery-repair",
+                want.spicy
+                  ? "Show spicy vegetarian dishes"
+                  : "Show vegetarian dishes",
+                discovery,
+                { repair: true },
+              );
+              shown = view.turns.at(-1)?.recommendations ?? [];
+            }
+          }
+          return;
+        }
         const good = await spoken(0, discovery);
         if (!good)
           await send(
@@ -474,7 +522,8 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
           );
       }
       try {
-        for (const id of ["A", "B", "C"] as const) await run(id);
+        const ids: (Scenario | Group)[] = ledger.groups ?? ["A", "B", "C"];
+        for (const id of ids) await run(id);
         const orders = await db.query<{ n: number }>(
           "select count(*)::int n from orders",
         );
@@ -484,16 +533,16 @@ describe.skipIf(mode !== "fixture" && mode !== "live")(
           threads: threads.size,
           simulatedOrders: orders.rows[0].n,
         });
-        expect(threads.size).toBe(3);
-        expect(ledger.attempts).toBeLessThanOrEqual(12);
-        if (mode === "fixture") expect(ledger.attempts).toBe(9);
-        expect(orders.rows[0].n).toBe(1);
+        expect(threads.size).toBe(ids.length);
+        expect(ledger.attempts).toBeLessThanOrEqual(experiment ? cap07 : 12);
+        if (mode === "fixture" && !experiment) expect(ledger.attempts).toBe(9);
+        expect(orders.rows[0].n).toBe(ids.includes("C") ? 1 : 0);
       } finally {
         globalThis.fetch = original;
         tool.mockRestore();
         plan.mockRestore();
         propose.mockRestore();
       }
-    }, 190000);
+    }, 410000);
   },
 );

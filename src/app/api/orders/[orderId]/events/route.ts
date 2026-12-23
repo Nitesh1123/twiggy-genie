@@ -2,6 +2,7 @@ import { z } from "zod";
 import { connect, ChatError } from "@/server/agent/mcp";
 import { principal, errorResponse, headers } from "@/server/agent/session";
 import { setTimeout as wait } from "node:timers/promises";
+import { limit, releaseStream } from "@/server/limits";
 
 export const runtime = "nodejs";
 export const maxDuration = 50;
@@ -15,10 +16,15 @@ export async function GET(
     abort.signal,
     AbortSignal.timeout(40000),
   ]);
+  let release: (() => Promise<void>) | undefined;
   try {
     const uid = await principal(request);
     const id = z.uuid().safeParse((await params).orderId);
     if (!id.success) throw new ChatError("invalid_input");
+    const lease = crypto.randomUUID();
+    const denied = await limit(uid, "stream", lease);
+    if (denied) return denied;
+    release = () => releaseStream(uid, lease);
     const poll = async () => {
       const tools = await connect(uid, signal, () => {});
       try {
@@ -49,6 +55,7 @@ export async function GET(
           } catch {
             /* Client resumes by reading current persisted status. */
           } finally {
+            await release?.();
             if (!abort.signal.aborted) controller.close();
           }
         },
@@ -59,6 +66,7 @@ export async function GET(
       { headers: { ...headers, "Content-Type": "text/event-stream" } },
     );
   } catch (e) {
+    await release?.();
     return errorResponse(e);
   }
 }

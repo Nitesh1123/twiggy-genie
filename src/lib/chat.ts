@@ -51,6 +51,14 @@ export type Usage = {
   route?: "rules" | "control" | "assisted" | "fallback" | "provider_error";
   proposedIntent?: string;
   resolvedIntent?: string;
+  providerFailure?:
+    | "timeout"
+    | "cancelled"
+    | "unavailable"
+    | "quota"
+    | "request"
+    | "transport"
+    | "invalid_output";
   calls: number;
   inputTokens?: number;
   outputTokens?: number;

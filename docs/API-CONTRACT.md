@@ -9,13 +9,29 @@
 | 200 | `{"token":"<opaque bearer credential>"}` |
 | 400 | invalid_json or invalid_profile with field names |
 | 413 | too_large |
+| 429 | rate_limit |
 | 503 | provisioning_unavailable, including missing configuration |
 
 Errors use `{"error":{"code":"invalid_profile","fields":["diet"]}}` with fields where applicable. Responses are private and no-store. Each success creates a new user. The token has a 24-hour lifetime and is accepted for `Authorization: Bearer …` requests to /mcp. See the tool map below.
 
 `npm run test:eval-token` runs `npm run smoke:eval` with five valid requests and rejects an invalid diet, negative budget, injected role field and malformed JSON. With the server key present it also checks token digests, distinct subjects, account kinds and stored profiles. Set BASE_URL to an authorized test origin to change the target. The runner validates shape, uniqueness and cache headers without printing credentials. It leaves five isolated test identities on success.
 
-## Typed commerce contract (implemented with development migrations applied)
+## Request limits
+
+The [ninth migration](../supabase/migrations/20261223104100_deployment_guards.sql) is required. A denied admission returns HTTP 429 with `{"error":{"code":"rate_limit"}}`, `Retry-After: 60` and private no-store caching. A retry hint cannot guarantee space in a rolling window. Do not automatically replay orders. Read current state after an uncertain response.
+
+| Category | Per owner per minute | Combined per minute |
+| --- | ---: | ---: |
+| Valid evaluator issuance | No owner yet | 120, also 1,000 per rolling 24 hours |
+| Commerce reads and chat GET | 120 | 1,200 |
+| Commerce writes | 60 | 600 |
+| Remote MCP requests | 180 | 1,800 |
+| Chat POST | 30 | 600 |
+| Stream starts | 20 | 300 |
+
+Chat also caps started turns at 20 per owner per minute. At most three active stream tickets per owner and 120 combined are allowed. Tickets release on close or expire at 60 seconds. Inference has its own disabled-by-default gate and rolling 24-hour caps. Authentication and application-level validation still apply. A request admitted before a later validation failure may use capacity.
+
+## Typed commerce contract
 
 Import `Input<K>`, `Output<K>`, `Failure` and Zod `inputs`/`outputs` from [commerce.ts](../src/lib/commerce.ts). Success returns the output directly (HTTP 200). Send same-origin Supabase session cookies with a saved profile, or a valid evaluation bearer in server clients. A supplied bearer always takes precedence. Never send user IDs. Write JSON with Content-Type application/json. Path fields replace the corresponding input keys. All money here is integer paise.
 

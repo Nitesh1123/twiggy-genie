@@ -1,13 +1,33 @@
 // One-shot evaluation process only. Never print headers, prompts or response bodies.
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { z } from "zod";
 import { defaultModel } from "@/server/agent/provider";
+import { geminiConfig } from "@/server/agent/gemini";
 import { scenarios, type Expected } from "./stage-cases";
-const dir = ".tools/stage-06a";
+import type { Plan } from "@/server/agent/planner";
+import {
+  cap07,
+  limit07,
+  experimentDir,
+  frozenExperiment,
+  allowedRequest,
+} from "./meter07";
+export const previousHints = z.strictObject({
+  minutes: z.int().positive().max(600).optional(),
+  spicy: z.boolean().optional(),
+  sort: z.enum(["cheap", "fast"]).optional(),
+  options: z.int().min(0).max(99),
+  focus: z.boolean(),
+  cart: z.boolean(),
+  clarifying: z.boolean(),
+  pending: z.enum(["confirm", "extra", "none"]),
+  order: z.boolean(),
+});
+
 export const model = "gemini-3.1-flash-lite";
 const charge = (input: number, output: number) => input * 250 + output * 1500; // USD nanodollars
 const maxInput = 6000,
   maxOutput = 384,
-  limit = 30_000_000,
   perAttempt = charge(maxInput, maxOutput);
 export type Timing = {
   attempt: number;
@@ -28,11 +48,20 @@ export type Timing = {
   costUSD?: number;
   error?: string;
 };
-export function meter(mode: "fixture" | "live", native: typeof fetch) {
+export function meter(
+  mode: "fixture" | "live",
+  native: typeof fetch,
+  experiment = false,
+) {
   const live = mode === "live";
+  const dir = experiment ? experimentDir : ".tools/stage-06a";
+  const limit = experiment ? limit07 : 30_000_000,
+    cap = experiment ? cap07 : 12;
+  const freeze = experiment ? frozenExperiment(live) : undefined;
+  const seen = new Set<string>(freeze?.prior);
   mkdirSync(dir, { recursive: true });
-  const file = dir + "/" + mode + ".jsonl";
-  if (defaultModel !== model || (live && !process.env.GEMINI_API_KEY))
+  const file = dir + "/" + mode + (freeze?.suffix ?? "") + ".jsonl";
+  if (defaultModel !== model || (live && !geminiConfig().ok))
     throw Error("Model unavailable");
   const write = (entry: object) =>
     appendFileSync(file, JSON.stringify(entry) + "\n");
@@ -45,25 +74,28 @@ export function meter(mode: "fixture" | "live", native: typeof fetch) {
       maxInput,
       maxOutput,
       limitUSD: limit / 1e9,
-      cap: 12,
+      cap,
+      freeze: freeze?.digest,
+      checkpoint: freeze?.checkpoint,
+      previousAttempts: freeze?.prior.length,
     }) + "\n",
     { flag: live ? "wx" : "w" },
   );
-  let attempts = 0,
-    reserved = 0,
+  let attempts = freeze?.prior.length ?? 0,
+    reserved = attempts * perAttempt,
     halt = false;
   let row:
     | {
         id: string;
         requestId: string;
         message: string;
-        want: Expected;
+        want: Plan | Expected;
         timing?: Timing;
       }
     | undefined;
   const invalid = (): never => {
     halt = true;
-    throw Error("Stage A guard stopped");
+    throw Error("Experiment guard stopped");
   };
   const wrapped: typeof fetch = async (target, init) => {
     const url = String(target);
@@ -86,30 +118,30 @@ export function meter(mode: "fixture" | "live", native: typeof fetch) {
     const payload = JSON.parse(body.contents[0].parts[0].text);
     const prev = payload.previous;
     if (
-      !Object.values(scenarios).some((x) =>
-        x.language.some(([message]) => message === row?.message),
-      ) ||
+      seen.has(row.id) ||
+      (freeze && !freeze.groups.some((g) => row?.id.startsWith(g))) ||
+      !(experiment
+        ? allowedRequest(row.id, row.message, body)
+        : Object.values(scenarios).some((x) =>
+            x.language.some(([message]) => message === row?.message),
+          )) ||
       payload.message !== row.message ||
       body.contents.length !== 1 ||
       body.contents[0].parts.length !== 1 ||
       Object.keys(payload).some((k) => !["message", "previous"].includes(k)) ||
-      Object.keys(prev).some(
-        (k) => !["minutes", "spicy", "sort"].includes(k),
-      ) ||
-      (prev.sort !== undefined && !["cheap", "fast"].includes(prev.sort)) ||
-      (prev.minutes !== undefined && !Number.isInteger(prev.minutes)) ||
-      (prev.spicy !== undefined && typeof prev.spicy !== "boolean") ||
+      !previousHints.safeParse(prev).success ||
       Object.keys(body).some(
         (k) =>
           !["systemInstruction", "contents", "generationConfig"].includes(k),
       ) ||
       body.generationConfig.maxOutputTokens !== maxOutput ||
       size + 1024 > maxInput ||
-      attempts >= 12 ||
+      attempts >= cap ||
       reserved + perAttempt > limit
     )
       return invalid();
     const timing: Timing = { attempt: ++attempts, bytes: size, model };
+    seen.add(row.id);
     row.timing = timing;
     reserved += perAttempt;
     // Synchronously record the full reservation before this single non-retrying fetch.
@@ -193,6 +225,7 @@ export function meter(mode: "fixture" | "live", native: typeof fetch) {
     }
   };
   return {
+    groups: freeze?.groups,
     write,
     wrapped,
     begin: (next: typeof row) => {

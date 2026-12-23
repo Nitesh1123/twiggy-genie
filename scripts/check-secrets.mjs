@@ -17,6 +17,7 @@ const keys = [
   "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
   "SUPABASE_SECRET_KEY",
   "GEMINI_API_KEY",
+  "GEMINI_API_KEY_2",
 ];
 const values = keys.map((k) => process.env[k]).filter((v) => v && v.length > 8);
 const { browserAuth, privileged } = settings(process.env);
@@ -25,6 +26,7 @@ const checks = [
   !!browserAuth,
   !!privileged,
   /^[!-~]{24,}$/.test(process.env.GEMINI_API_KEY ?? ""),
+  /^[!-~]{24,}$/.test(process.env.GEMINI_API_KEY_2 ?? ""),
 ];
 for (const [i, key] of keys.entries())
   console.log(

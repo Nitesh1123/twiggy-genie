@@ -7,11 +7,16 @@ import {
   ChevronRight,
   Languages,
   Mic,
+  MicOff,
   RotateCcw,
   SendHorizontal,
+  ShieldAlert,
   Sparkles,
   Square,
   Store,
+  Volume2,
+  VolumeX,
+  X,
 } from "lucide-react";
 import { diets } from "@/lib/preferences";
 import { HandiMark } from "@/components/brand/twiggy-brand";
@@ -27,6 +32,12 @@ import {
 } from "./indicators";
 import { OrderTrackingTimeline } from "./order-timeline";
 import { RestaurantSummaryCard } from "./restaurant-card";
+import {
+  isApprovalLikeTranscript,
+  MAX_CHAT_MESSAGE_LENGTH,
+  SPEECH_LOCALES,
+} from "./speech";
+import type { VoiceSessionController } from "./use-voice-session";
 import type {
   ActivePreferenceSummary,
   ChatTurn,
@@ -165,10 +176,19 @@ export function UserMessage({ turn }: { turn: ChatTurn }) {
   );
 }
 
+export interface AssistantSpeechProps {
+  supported: boolean;
+  speakingTurnId: string | null;
+  muted: boolean;
+  onSpeak: (turn: ChatTurn) => void;
+  onStop: () => void;
+}
+
 export function AssistantMessage({
   turn,
   remainingBudgetPaise,
   pendingDishId,
+  speechOutput,
   onAddDish,
   onDishQuantityChange,
   onSelectRestaurant,
@@ -183,6 +203,7 @@ export function AssistantMessage({
   turn: ChatTurn;
   remainingBudgetPaise?: number;
   pendingDishId?: string | null;
+  speechOutput?: AssistantSpeechProps;
   onAddDish?: (dishId: string) => void;
   onDishQuantityChange?: (dishId: string, nextQty: number) => void;
   onSelectRestaurant?: (restaurantId: string) => void;
@@ -461,10 +482,88 @@ export function AssistantMessage({
                 </div>
               )}
 
-            {turn.timestamp && (
-              <time className="mt-2 block text-[11px] text-[var(--ma-muted)]">
-                {turn.timestamp}
-              </time>
+            {(turn.timestamp ||
+              (speechOutput && !turn.streaming && Boolean(turn.content))) && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                {turn.timestamp ? (
+                  <time className="text-[11px] text-[var(--ma-muted)]">
+                    {turn.timestamp}
+                  </time>
+                ) : (
+                  <span />
+                )}
+
+                {speechOutput && !turn.streaming && Boolean(turn.content) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {speechOutput.speakingTurnId === turn.id ? (
+                      <>
+                        <span
+                          role="status"
+                          className="inline-flex items-center gap-1 rounded-full bg-[var(--ma-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ma-primary-hover)]"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-3 items-end gap-0.5"
+                          >
+                            <span className="ma-voice-bar h-2 w-0.5 rounded-full bg-[var(--ma-primary)]" />
+                            <span className="ma-voice-bar ma-voice-bar-2 h-3 w-0.5 rounded-full bg-[var(--ma-primary)]" />
+                            <span className="ma-voice-bar ma-voice-bar-3 h-2 w-0.5 rounded-full bg-[var(--ma-primary)]" />
+                          </span>
+                          <span>Speaking</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={speechOutput.onStop}
+                          aria-label="Stop speaking reply"
+                          className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[#E7C6B2] bg-[var(--ma-tint)] px-2.5 text-[11px] font-semibold text-[var(--ma-primary-hover)] transition-colors hover:border-[var(--ma-primary)]"
+                        >
+                          <Square
+                            size={11}
+                            aria-hidden="true"
+                            className="fill-current"
+                          />
+                          <span>Stop</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => speechOutput.onSpeak(turn)}
+                          aria-label="Replay assistant reply"
+                          className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] px-2.5 text-[11px] font-semibold text-[var(--ma-muted)] transition-colors hover:border-[var(--ma-primary)] hover:text-[var(--ma-ink)]"
+                        >
+                          <RotateCcw size={11} aria-hidden="true" />
+                          <span>Replay</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => speechOutput.onSpeak(turn)}
+                        aria-label={
+                          !speechOutput.supported
+                            ? "Spoken replies unavailable in this browser"
+                            : speechOutput.muted
+                              ? "Spoken replies muted"
+                              : "Read assistant reply aloud"
+                        }
+                        className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] px-2.5 text-[11px] font-semibold text-[var(--ma-muted)] transition-colors hover:border-[#D9C7B4] hover:text-[var(--ma-ink)]"
+                      >
+                        {speechOutput.muted || !speechOutput.supported ? (
+                          <VolumeX size={12} aria-hidden="true" />
+                        ) : (
+                          <Volume2 size={12} aria-hidden="true" />
+                        )}
+                        <span>
+                          {!speechOutput.supported
+                            ? "Audio unavailable"
+                            : speechOutput.muted
+                              ? "Muted"
+                              : "Listen"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -516,15 +615,21 @@ export function AssistantMessage({
 }
 
 export function MessageComposer({
+  value,
+  onValueChange,
   onSend,
   onStop,
   streaming = false,
   disabled = false,
   placeholder = "Ask Genie for a dish…",
-  voiceEnabled = false,
-  hinglishEnabled = false,
+  voiceEnabled = true,
+  hinglishEnabled = true,
+  hasPendingPreview = false,
+  voice,
   onVoiceTrigger,
 }: {
+  value?: string;
+  onValueChange?: (next: string) => void;
   onSend?: (message: string) => void;
   onStop?: () => void;
   streaming?: boolean;
@@ -532,17 +637,53 @@ export function MessageComposer({
   placeholder?: string;
   voiceEnabled?: boolean;
   hinglishEnabled?: boolean;
+  hasPendingPreview?: boolean;
+  voice?: VoiceSessionController;
   onVoiceTrigger?: () => void;
 }) {
   const composerId = useId();
-  const [text, setText] = useState("");
+  const voiceSelectId = useId();
+  const [uncontrolledText, setUncontrolledText] = useState("");
+  const text = value !== undefined ? value : uncontrolledText;
+  const setText = (next: string) => {
+    if (onValueChange) onValueChange(next);
+    else setUncontrolledText(next);
+  };
+
+  const isListening = voice?.status === "listening";
+  const showReviewBanner =
+    voice?.status === "review" && Boolean(text.trim()) && !isListening;
+  const approvalCaution =
+    showReviewBanner &&
+    (hasPendingPreview || isApprovalLikeTranscript(text)) &&
+    isApprovalLikeTranscript(text);
 
   function submitMessage() {
     const trimmed = text.trim();
     if (!trimmed || disabled || streaming || !onSend) return;
+    if (isListening) voice?.cancelListening();
+    else voice?.clearInputState();
     onSend(trimmed);
     setText("");
   }
+
+  function handleMicClick() {
+    if (disabled || streaming || !voiceEnabled) return;
+    if (voice) {
+      if (voice.status === "listening") voice.stopListening();
+      else voice.startListening();
+      return;
+    }
+    onVoiceTrigger?.();
+  }
+
+  const micLabel = !voiceEnabled
+    ? "Voice input disabled"
+    : isListening
+      ? "Stop voice recording"
+      : voice && !voice.recognitionSupported
+        ? "Voice input unavailable in this browser"
+        : `Start voice input (${voice?.locale ?? "en-IN"})`;
 
   return (
     <form
@@ -550,8 +691,173 @@ export function MessageComposer({
         e.preventDefault();
         submitMessage();
       }}
-      className="rounded-2xl border border-[var(--ma-border)] bg-[var(--ma-surface)] p-1.5 shadow-sm transition-colors focus-within:border-[var(--ma-primary)] sm:p-2"
+      className={`rounded-2xl border bg-[var(--ma-surface)] p-1.5 shadow-sm transition-colors sm:p-2 ${
+        isListening
+          ? "border-[var(--ma-primary)] ring-2 ring-[#C8431A]/15"
+          : "border-[var(--ma-border)] focus-within:border-[var(--ma-primary)]"
+      }`}
     >
+      {/* Inline listening state with subtle waveform, interim text & explicit controls */}
+      {voice && isListening && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="ma-enter mb-2 rounded-xl border border-[#ECCAB0] bg-[var(--ma-tint)] px-3 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 font-semibold text-[var(--ma-primary-hover)]">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-4 items-end gap-0.5"
+              >
+                <span className="ma-voice-bar h-2 w-1 rounded-full bg-[var(--ma-primary)]" />
+                <span className="ma-voice-bar ma-voice-bar-2 h-4 w-1 rounded-full bg-[var(--ma-primary)]" />
+                <span className="ma-voice-bar ma-voice-bar-3 h-3 w-1 rounded-full bg-[var(--ma-primary)]" />
+                <span className="ma-voice-bar ma-voice-bar-4 h-2.5 w-1 rounded-full bg-[var(--ma-primary)]" />
+              </span>
+              <span>Listening ({voice.locale})…</span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={voice.stopListening}
+                className="inline-flex min-h-10 items-center gap-1 rounded-full bg-[var(--ma-primary)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--ma-primary-hover)]"
+              >
+                <Square size={11} aria-hidden="true" className="fill-current" />
+                <span>Stop</span>
+              </button>
+              <button
+                type="button"
+                onClick={voice.cancelListening}
+                className="inline-flex min-h-10 items-center gap-1 rounded-full border border-[#DEC4AE] bg-white px-3 text-xs font-semibold text-[var(--ma-ink)] transition-colors hover:bg-[var(--ma-paper)]"
+              >
+                <X size={13} aria-hidden="true" />
+                <span>Cancel</span>
+              </button>
+            </div>
+          </div>
+
+          {voice.interimTranscript ? (
+            <p className="mt-1.5 break-words rounded-lg bg-white/80 px-2.5 py-1.5 text-xs italic text-[var(--ma-ink)]">
+              “{voice.interimTranscript}”
+            </p>
+          ) : (
+            <p className="mt-1 text-[11px] text-[var(--ma-muted)]">
+              Speak naturally — your transcript will appear below to review or
+              edit before sending.
+            </p>
+          )}
+
+          <p className="mt-1.5 text-[11px] leading-snug text-[var(--ma-muted)]">
+            Your browser may send speech audio to its recognition service.
+            Twiggy Genie never stores audio.
+          </p>
+        </div>
+      )}
+
+      {/* Editable transcript ready strip — explicit Send required */}
+      {showReviewBanner && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="ma-enter mb-2 flex flex-wrap items-start justify-between gap-2 rounded-xl border border-[#C3E5D2] bg-[var(--ma-cardamom-tint)] px-3 py-2 text-xs text-[var(--ma-cardamom)]"
+        >
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="flex items-center gap-1.5 font-semibold">
+              <CheckCircle2 size={14} aria-hidden="true" className="shrink-0" />
+              <span>
+                Voice transcript added below — edit if needed, then press Send.
+              </span>
+            </p>
+            {approvalCaution && (
+              <p className="flex items-start gap-1.5 text-[11px] font-medium text-[var(--ma-turmeric-ink)]">
+                <ShieldAlert
+                  size={13}
+                  aria-hidden="true"
+                  className="mt-0.5 shrink-0 text-[var(--ma-turmeric)]"
+                />
+                <span>
+                  Voice never auto-approves orders. Review your summary and
+                  click Approve &amp; place explicitly.
+                </span>
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setText("");
+              voice?.clearInputState();
+            }}
+            className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full border border-[#B0DAC2] bg-white px-2.5 text-[11px] font-semibold text-[var(--ma-ink)] hover:bg-[var(--ma-paper)]"
+          >
+            <X size={12} aria-hidden="true" />
+            <span>Clear</span>
+          </button>
+        </div>
+      )}
+
+      {/* Voice recognition error / permission denied / unsupported recovery */}
+      {voice?.error && !isListening && (
+        <div
+          role="alert"
+          className={`ma-enter mb-2 flex flex-wrap items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+            voice.error.kind === "unsupported" || voice.error.kind === "empty"
+              ? "border-[#EED299] bg-[var(--ma-turmeric-tint)] text-[var(--ma-turmeric-ink)]"
+              : "border-[#F5C2BE] bg-[var(--ma-error-tint)] text-[var(--ma-error)]"
+          }`}
+        >
+          <p className="flex min-w-0 flex-1 items-start gap-1.5 font-medium leading-relaxed">
+            <AlertCircle
+              size={14}
+              aria-hidden="true"
+              className="mt-0.5 shrink-0"
+            />
+            <span className="break-words">{voice.error.message}</span>
+          </p>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {voice.error.canRetry && (
+              <button
+                type="button"
+                disabled={disabled || streaming}
+                onClick={voice.startListening}
+                className="inline-flex min-h-9 items-center gap-1 rounded-full border border-current/25 bg-white px-2.5 text-[11px] font-semibold hover:bg-black/[0.02]"
+              >
+                <RotateCcw size={11} aria-hidden="true" />
+                <span>Try again</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss voice notice"
+              onClick={voice.clearInputState}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-current/75 hover:bg-black/5 hover:text-current"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Speech synthesis notice (unsupported synthesis / muted hint) */}
+      {voice?.speechOutputNotice && (
+        <div
+          role="status"
+          className="ma-enter mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#EED299] bg-[var(--ma-turmeric-tint)] px-3 py-1.5 text-xs font-medium text-[var(--ma-turmeric-ink)]"
+        >
+          <span>{voice.speechOutputNotice}</span>
+          <button
+            type="button"
+            aria-label="Dismiss audio notice"
+            onClick={voice.clearSpeechOutputNotice}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-current/75 hover:bg-black/5"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       <div className="flex items-end gap-1.5 sm:gap-2">
         <label className="sr-only" htmlFor={composerId}>
           Message Twiggy Genie
@@ -559,6 +865,7 @@ export function MessageComposer({
         <textarea
           id={composerId}
           rows={1}
+          maxLength={MAX_CHAT_MESSAGE_LENGTH}
           value={text}
           disabled={disabled}
           onChange={(e) => setText(e.target.value)}
@@ -568,25 +875,30 @@ export function MessageComposer({
               submitMessage();
             }
           }}
-          placeholder={placeholder}
+          placeholder={isListening ? "Listening… or type here" : placeholder}
           className="max-h-32 min-h-11 flex-1 resize-none bg-transparent px-2.5 py-2.5 text-base leading-snug text-[var(--ma-ink)] placeholder:text-[#7C756D] outline-none sm:px-3 sm:text-sm"
         />
 
         <button
           type="button"
-          disabled={!voiceEnabled || disabled}
-          onClick={onVoiceTrigger}
-          title={
-            voiceEnabled
-              ? "Voice ordering"
-              : "Voice ordering becomes available when audio input is connected"
-          }
-          aria-label={
-            voiceEnabled ? "Start voice input" : "Voice input unavailable yet"
-          }
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ma-border)] bg-[var(--ma-paper)] text-[var(--ma-muted)] transition-colors hover:text-[var(--ma-ink)]"
+          disabled={!voiceEnabled || disabled || streaming}
+          onClick={handleMicClick}
+          title={micLabel}
+          aria-label={micLabel}
+          aria-pressed={isListening}
+          className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+            isListening
+              ? "border-[var(--ma-primary)] bg-[var(--ma-primary)] text-white hover:bg-[var(--ma-primary-hover)]"
+              : voice && !voice.recognitionSupported
+                ? "border-dashed border-[var(--ma-border)] bg-[var(--ma-paper)] text-[var(--ma-muted)] hover:border-[#CFC6B8] hover:text-[var(--ma-ink)]"
+                : "border-[var(--ma-border)] bg-[var(--ma-paper)] text-[var(--ma-ink)] hover:border-[var(--ma-primary)] hover:bg-[var(--ma-tint)] hover:text-[var(--ma-primary-hover)]"
+          }`}
         >
-          <Mic size={18} aria-hidden="true" />
+          {isListening ? (
+            <MicOff size={18} aria-hidden="true" />
+          ) : (
+            <Mic size={18} aria-hidden="true" />
+          )}
         </button>
 
         {streaming && onStop ? (
@@ -612,16 +924,131 @@ export function MessageComposer({
         )}
       </div>
 
-      <div className="ma-keyboard-hide mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#F3ECE3] px-2 pt-1.5 text-[11px] text-[var(--ma-muted)]">
-        <span>
-          Server enforces diet, allergen, and budget rules on every change.
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <Languages size={12} aria-hidden="true" />
-          <span>
-            {hinglishEnabled ? "English & Hinglish active" : "Hinglish planned"}
+      {/* Restrained voice language & opt-in spoken-reply controls */}
+      <div className="ma-keyboard-hide mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#F3ECE3] px-1.5 pt-1.5 text-[11px] text-[var(--ma-muted)]">
+        <div className="flex flex-wrap items-center gap-2">
+          {voice && voiceEnabled ? (
+            <div
+              role="group"
+              aria-label="Voice input language"
+              className="inline-flex items-center gap-0.5 rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] p-0.5"
+            >
+              {SPEECH_LOCALES.map((loc) => {
+                const active = voice.locale === loc.code;
+                return (
+                  <button
+                    key={loc.code}
+                    type="button"
+                    aria-pressed={active}
+                    title={loc.hint}
+                    onClick={() => voice.setLocale(loc.code)}
+                    className={`min-h-7 rounded-full px-2 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? "bg-[var(--ma-surface)] text-[var(--ma-ink)] shadow-2xs"
+                        : "text-[var(--ma-muted)] hover:text-[var(--ma-ink)]"
+                    }`}
+                  >
+                    {loc.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="inline-flex items-center gap-1">
+              <Languages size={12} aria-hidden="true" />
+              <span>
+                {hinglishEnabled
+                  ? "English (India) & Hindi"
+                  : "Typed ordering active"}
+              </span>
+            </span>
+          )}
+          <span className="hidden sm:inline">
+            Server enforces diet, allergen, and budget rules on every message.
           </span>
-        </span>
+        </div>
+
+        {voice && voiceEnabled && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {voice.speakingTurnId && (
+              <button
+                type="button"
+                onClick={voice.stopSpeaking}
+                className="inline-flex min-h-7 items-center gap-1 rounded-full bg-[var(--ma-tint)] px-2.5 text-[11px] font-semibold text-[var(--ma-primary-hover)] hover:bg-[#FFE6D3]"
+              >
+                <Square size={10} aria-hidden="true" className="fill-current" />
+                <span>Stop audio</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-pressed={voice.autoSpeak}
+              onClick={voice.toggleAutoSpeak}
+              title={
+                voice.synthesisSupported
+                  ? "Opt in to speak completed assistant replies aloud"
+                  : "Spoken replies unavailable in this browser"
+              }
+              className={`inline-flex min-h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${
+                voice.autoSpeak
+                  ? "border-[var(--ma-primary)] bg-[var(--ma-tint)] text-[var(--ma-primary-hover)]"
+                  : "border-[var(--ma-border)] bg-[var(--ma-paper)] text-[var(--ma-muted)] hover:text-[var(--ma-ink)]"
+              }`}
+            >
+              <Volume2 size={12} aria-hidden="true" />
+              <span>
+                {voice.autoSpeak ? "Auto-read: On" : "Auto-read: Off"}
+              </span>
+            </button>
+
+            {voice.synthesisSupported && (
+              <button
+                type="button"
+                aria-pressed={voice.muted}
+                aria-label={
+                  voice.muted ? "Unmute spoken replies" : "Mute spoken replies"
+                }
+                onClick={voice.toggleMute}
+                className={`inline-flex min-h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-semibold transition-colors ${
+                  voice.muted
+                    ? "border-[#EAB965] bg-[var(--ma-turmeric-tint)] text-[var(--ma-turmeric-ink)]"
+                    : "border-[var(--ma-border)] bg-[var(--ma-paper)] text-[var(--ma-muted)] hover:text-[var(--ma-ink)]"
+                }`}
+              >
+                {voice.muted ? (
+                  <VolumeX size={12} aria-hidden="true" />
+                ) : (
+                  <Volume2 size={12} aria-hidden="true" />
+                )}
+                <span>{voice.muted ? "Muted" : "Mute"}</span>
+              </button>
+            )}
+
+            {voice.autoSpeak &&
+              voice.synthesisSupported &&
+              voice.availableVoices.length > 0 && (
+                <>
+                  <label className="sr-only" htmlFor={voiceSelectId}>
+                    Spoken reply voice
+                  </label>
+                  <select
+                    id={voiceSelectId}
+                    value={voice.selectedVoiceURI}
+                    onChange={(e) => voice.setSelectedVoiceURI(e.target.value)}
+                    className="max-w-[150px] truncate rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] px-2 py-1 text-[11px] font-medium text-[var(--ma-ink)] outline-none focus:border-[var(--ma-primary)]"
+                  >
+                    <option value="">Auto ({voice.locale})</option>
+                    {voice.availableVoices.map((v) => (
+                      <option key={v.voiceURI} value={v.voiceURI}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+          </div>
+        )}
       </div>
     </form>
   );

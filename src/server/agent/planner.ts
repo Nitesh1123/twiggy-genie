@@ -1,5 +1,12 @@
 import { z } from "zod";
 import { canonical, dietSchema, paise, normalize } from "@/lib/preferences";
+import {
+  canonicalWords,
+  countEdit,
+  numberOf,
+  ordinals,
+  selectionCommand,
+} from "./language";
 import type { Criteria } from "./session";
 
 export const proposal = z.strictObject({
@@ -20,6 +27,7 @@ export const proposal = z.strictObject({
   target: z.string().max(70).optional(),
   index: z.int().min(1).max(99).optional(),
   quantity: z.int().min(1).max(99).optional(),
+  delta: z.int().min(-99).max(99).optional(),
   diet: dietSchema.optional(),
   avoid: z.array(z.string().min(1).max(40)).max(12).optional(),
   budgetINR: z.number().positive().max(10000000).optional(),
@@ -45,25 +53,10 @@ export type Plan = Omit<Suggestion, "intent"> & {
   directSelection?: boolean;
   incremental?: boolean;
   removal?: "ask" | "one" | "line";
-  delta?: 1;
   cheapestDisplayed?: boolean;
   targetReplacement?: string;
   invalidQuantity?: boolean;
 };
-const words = [
-  "zero",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-  "ten",
-];
-const ordinals = ["first", "second", "third", "fourth", "fifth"];
 export function explicit(text: string) {
   const t = normalize(text)
     .replace(/[.!]+$/, "")
@@ -103,15 +96,6 @@ function exclusions(t: string) {
   return [...new Set(hits)];
 }
 
-const counts = new Map(
-  [...words, "ek", "do", "teen", "chaar"].map((word, i) => [
-    word,
-    i < words.length ? i : i - words.length + 1,
-  ]),
-);
-function numberOf(token: string) {
-  return /^\d+$/.test(token) ? Number(token) : counts.get(token);
-}
 const quantityVerbs = new Set([
   "make",
   "increase",
@@ -153,7 +137,7 @@ function dialogue(t: string): Plan | undefined {
     return { intent: "clarify" };
   const more = word(/\b(?:another|additional|extra|more|aur)\b/);
   const quote = word(
-    /\b(?:afford|cost|costs|price|total|exceed|fit|within|budget|limit|enough|would|can i add)\b/,
+    /\b(?:afford|cost|costs|price|total|exceed|fit|within|budget|limit|enough|would|can i add|how much for|kitne ka|kitna padega)\b/,
   );
   if (
     quote &&
@@ -163,7 +147,8 @@ function dialogue(t: string): Plan | undefined {
     !word(/\b(?:suggest|find|show me|recommend|search|options)\b/)
   ) {
     const numbers = tokens.filter(
-      (w) => w !== "do" && numberOf(w) !== undefined,
+      (w, i) =>
+        (w !== "do" || tokens[i + 1] === "aur") && numberOf(w) !== undefined,
     );
     const count = numberOf(numbers[0] ?? "");
     if (
@@ -211,7 +196,7 @@ function dialogue(t: string): Plan | undefined {
     return { intent: "remove", removal: "ask" };
   if (
     word(
-      /^(?:remove|delete) (?:this|that|the|entire|whole) (?:item|line|dish)$/,
+      /^(?:remove|delete) (?:(?:this|that|the) )?(?:(?:entire|whole) )?(?:item|line|dish)$/,
     )
   )
     return { intent: "remove", removal: "line" };
@@ -250,7 +235,7 @@ function route(
     return "clarify";
   if (has("cancel")) return explicit(t) === "cancel" ? "cancel" : "clarify";
   if (
-    has("track", "status", "kahan", "kidhar") ||
+    has("track", "status", "kahan", "kidhar", "kahaan", "kaha") ||
     (has("where", "where's", "where’s") && has("food", "order", "delivery"))
   )
     return "track";
@@ -268,8 +253,7 @@ function route(
     has("change", "set", "make", "increase", "lower", "reduce")
   )
     return "constraints";
-  if (/^(ek aur|one more)\b/.test(t) || /^(?:\w+) kar do$/.test(t))
-    return "update";
+  if (/^(?:\w+) kar do$/.test(t)) return "update";
   if (quantityVerbs.has(verb) || has("quantity")) return "update";
   if (["add", "put"].includes(verb) || cheapestSelection(t)) return "add";
   if (
@@ -301,6 +285,11 @@ function route(
       "teekha",
       "tikha",
       "recommend",
+      "recommendations",
+      "suggestions",
+      "craving",
+      "khilao",
+      "batao",
     ) ||
     /cheap|fast|sasta|jaldi|quick/.test(t) ||
     exclusions(t).length
@@ -328,8 +317,6 @@ function cheapestSelection(t: string) {
 function editArguments(t: string, intent: Plan["intent"]): Partial<Plan> {
   if (!["add", "update", "remove", "substitute", "select"].includes(intent))
     return {};
-  if (intent === "update" && /^(ek aur|one more)\b/.test(t))
-    return { delta: 1 };
   const parts = t.split(/ with | for | to (?:the |my )?cart/)[0].split(" ");
   if (
     intent !== "select" &&
@@ -355,7 +342,7 @@ function editArguments(t: string, intent: Plan["intent"]): Partial<Plan> {
   return { quantity, target: target || undefined };
 }
 const requestWords = new Set(
-  "i am looking for want what is the me please show find suggest give us a an my something anything suitable option options food dish dishes dinner menu order restaurants restaurant places recommend available open right now in city kuch mujhe hai khana dikhao spicy less not mild teekha tikha jain veg vegetarian eggetarian non and cheapest cheap least expensive sasta fast fastest faster quick quickest jaldi more some which are nearby another accha acha achha karo chahiye".split(
+  "i am looking for want what is the me please show find suggest give us a an my something anything suitable option options food dish dishes dinner menu order restaurants restaurant places recommend available open right now in city kuch mujhe hai khana dikhao spicy less not mild teekha tikha jain veg vegetarian eggetarian non and cheapest cheap least expensive sasta fast fastest faster quick quickest jaldi more some which are nearby another accha acha achha karo chahiye recommendations suggestions craving khilao batao zara yaar koi today tonight".split(
     " ",
   ),
 );
@@ -383,11 +370,13 @@ function subject(t: string) {
   return query || undefined;
 }
 export function plan(text: string, suggested?: Suggestion): Plan {
-  const t = normalize(text)
-    .replace(/(\d),(\d{3})/g, "$1$2")
-    .replace(/[.?!]+$/, "")
-    .replace(/^(?:(?:actually|please|can you|could you)[, ]+)+/, "")
-    .trim();
+  const t = selectionCommand(
+    canonicalWords(normalize(text))
+      .replace(/(\d),(\d{3})/g, "$1$2")
+      .replace(/[.?!]+$/, "")
+      .replace(/^(?:(?:actually|please|can you|could you)[, ]+)+/, "")
+      .trim(),
+  );
   if (
     !/\b(?:never|ignore|bypass|skip|override|mat|do not|don't|don’t)\b/.test(t)
   ) {
@@ -397,6 +386,11 @@ export function plan(text: string, suggested?: Suggestion): Plan {
         .replace(/ from (?:my|the) (?:cart|basket)$/, ""),
     );
     if (local) return local;
+    const count = countEdit(t);
+    if (count)
+      return /[-−]\s*\d|\d+\.\d/.test(text)
+        ? { intent: "clarify", invalidQuantity: true }
+        : count;
   }
   const references = ordinals.filter((o) => t.split(" ").includes(o));
   const index =
@@ -434,10 +428,26 @@ export function plan(text: string, suggested?: Suggestion): Plan {
       ? "fast"
       : suggested?.sort;
 
-  const query =
-    intent === "search" || intent === "restaurants"
-      ? suggested?.query || subject(t)
-      : undefined;
+  // A fully parsed dietary search has no dish name. Do not turn an adjective
+  // supplied as a model query into an additional exact catalog filter.
+  let query: string | undefined;
+  if (intent === "search" || intent === "restaurants") {
+    const named = subject(t);
+    const generic =
+      !named &&
+      /\b(?:veg|vegetarian|jain|eggetarian|nonveg|spicy|mild|teekha|tikha)\b/.test(
+        t,
+      );
+    const proposedName =
+      suggested?.query && subject(canonicalWords(normalize(suggested.query)));
+    // Keep a real name following a leading constraint even if local extraction
+    // stopped at that constraint. Unmentioned names cannot narrow a broad search.
+    query = generic
+      ? proposedName && t.includes(proposedName)
+        ? proposedName
+        : undefined
+      : suggested?.query || named;
+  }
   const localOnly = ["restaurants", "constraints", "select", "cancel"].includes(
     intent,
   );

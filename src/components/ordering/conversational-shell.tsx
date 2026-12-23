@@ -26,6 +26,22 @@ import {
   UserMessage,
 } from "./chat-thread";
 import { PreferenceStrip } from "./indicators";
+import {
+  CreateGroupOrderDialog,
+  GroupHostBar,
+  GroupInvitationJoinCard,
+  GroupOrderEntryButton,
+  SharedGroupCartPanel,
+} from "./group-ordering";
+import { PersonalizedOrderingPanel } from "./personalized-ordering";
+import { mergeTranscriptIntoDraft } from "./speech";
+import { useVoiceSession } from "./use-voice-session";
+import type {
+  GroupCreateDraft,
+  GroupInvitation,
+  GroupJoinDraft,
+  GroupOrder,
+} from "./group-types";
 import type {
   ActivePreferenceSummary,
   CartItem,
@@ -33,8 +49,11 @@ import type {
   ClarificationChoice,
   DeliverySummary,
   FeedbackAction,
+  FrequentDishMemory,
   OrderPreviewSummary,
+  PersonalizationContext,
   PlacedOrderSummary,
+  PreviousOrderSummary,
   WorkspaceBanner,
 } from "./types";
 
@@ -96,6 +115,40 @@ export interface ConversationalShellProps {
   hinglishEnabled?: boolean;
   voiceEnabled?: boolean;
   onVoiceTrigger?: () => void;
+  /** Optional server-provided returning-customer history & IST time-of-day suggestions. */
+  personalization?: PersonalizationContext | null;
+  onReviewReorder?: (order: PreviousOrderSummary) => void;
+  onReviewFrequentDish?: (dish: FrequentDishMemory) => void;
+  onFindSimilar?: (prompt: string) => void;
+  onTogglePersonalization?: (nextEnabled: boolean) => void;
+  /** Optional server-backed collaborative group ordering props (hidden in production until provided). */
+  canStartGroupOrder?: boolean;
+  groupOrder?: GroupOrder | null;
+  groupInvitation?: GroupInvitation | null;
+  groupCreating?: boolean;
+  groupJoining?: boolean;
+  groupActionError?: string | null;
+  pendingGroupContributionId?: string | null;
+  onCreateGroupOrder?: (draft: GroupCreateDraft) => void;
+  onCopyGroupInviteLink?: (shareUrl: string) => void | Promise<void>;
+  onToggleGroupLock?: (lock: boolean) => void;
+  onRemoveGroupParticipant?: (participantId: string) => void;
+  onEndGroupOrder?: () => void;
+  onJoinGroupOrder?: (draft: GroupJoinDraft) => void;
+  onDismissGroupInvitation?: () => void;
+  onGroupQuantityChange?: (
+    contributionId: string,
+    nextQuantity: number,
+  ) => void;
+  onToggleGroupReady?: (ready: boolean) => void;
+  onLeaveGroupOrder?: () => void;
+  onRefreshGroupOrder?: () => void;
+  onRequestGroupCheckout?: () => void;
+  onApproveGroupCheckout?: (
+    confirmationId: string,
+    highValueApproved: boolean,
+  ) => void;
+  onCancelGroupCheckout?: () => void;
   busy?: boolean;
   fixtureBanner?: string;
 }
@@ -252,14 +305,42 @@ export function ConversationalShell({
   onSelectClarification,
   onSelectClarificationChoice,
   composerDisabled = false,
-  hinglishEnabled = false,
-  voiceEnabled = false,
+  hinglishEnabled = true,
+  voiceEnabled = true,
   onVoiceTrigger,
+  personalization = null,
+  onReviewReorder,
+  onReviewFrequentDish,
+  onFindSimilar,
+  onTogglePersonalization,
+  canStartGroupOrder = false,
+  groupOrder = null,
+  groupInvitation = null,
+  groupCreating = false,
+  groupJoining = false,
+  groupActionError = null,
+  pendingGroupContributionId = null,
+  onCreateGroupOrder,
+  onCopyGroupInviteLink,
+  onToggleGroupLock,
+  onRemoveGroupParticipant,
+  onEndGroupOrder,
+  onJoinGroupOrder,
+  onDismissGroupInvitation,
+  onGroupQuantityChange,
+  onToggleGroupReady,
+  onLeaveGroupOrder,
+  onRefreshGroupOrder,
+  onRequestGroupCheckout,
+  onApproveGroupCheckout,
+  onCancelGroupCheckout,
   busy = false,
   fixtureBanner,
 }: ConversationalShellProps) {
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
+  const [composerText, setComposerText] = useState("");
   const [dismissedBanner, setDismissedBanner] =
     useState<WorkspaceBanner | null>(null);
 
@@ -270,12 +351,48 @@ export function ConversationalShell({
   const isNearBottomRef = useRef(true);
   const followLatestRef = useRef(false);
   const prevScrollYRef = useRef(0);
+  const spokenOrInitialIdsRef = useRef<Set<string>>(new Set());
+
+  const effectiveDelivery: DeliverySummary = delivery ?? {
+    city: preferences.city,
+    address: preferences.address,
+  };
+
+  const voice = useVoiceSession({
+    enabled: voiceEnabled,
+    deliveryAddress: effectiveDelivery.address,
+    onFinalTranscript: (transcript) => {
+      setComposerText((prev) => mergeTranscriptIntoDraft(prev, transcript));
+    },
+    onTrigger: onVoiceTrigger,
+  });
+  const { autoSpeak, muted, speakTurn } = voice;
 
   const lastTurn = turns[turns.length - 1];
   const lastTurnKey = lastTurn
     ? `${turns.length}:${lastTurn.id}:${lastTurn.streaming ? "1" : "0"}:${lastTurn.content.length}:${lastTurn.recommendations?.length ?? 0}:${lastTurn.clarificationChoices?.length ?? 0}:${Boolean(lastTurn.orderTracking)}`
     : "";
   const prevLastTurnKeyRef = useRef(lastTurnKey);
+
+  // Opt-in auto-speak: speak only newly completed assistant turns arriving after opt-in.
+  useEffect(() => {
+    if (!autoSpeak) {
+      for (const turn of turns) {
+        if (turn.role === "assistant" && !turn.streaming) {
+          spokenOrInitialIdsRef.current.add(turn.id);
+        }
+      }
+      return;
+    }
+    if (muted || !lastTurn) return;
+    if (lastTurn.role !== "assistant" || lastTurn.streaming) return;
+    if (!lastTurn.content.trim()) return;
+    if (spokenOrInitialIdsRef.current.has(lastTurn.id)) return;
+
+    spokenOrInitialIdsRef.current.add(lastTurn.id);
+    const turnToSpeak = lastTurn;
+    queueMicrotask(() => speakTurn(turnToSpeak));
+  }, [autoSpeak, muted, speakTurn, lastTurn, turns]);
 
   function markFollowLatest() {
     followLatestRef.current = true;
@@ -370,12 +487,12 @@ export function ConversationalShell({
   const budgetPaise = Math.round(preferences.budgetRupees * 100);
   const remainingBudgetPaise = budgetPaise - cartTotalPaise;
   const itemCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
-  const effectiveDelivery: DeliverySummary = delivery ?? {
-    city: preferences.city,
-    address: preferences.address,
-  };
+  const groupItemCount = groupOrder
+    ? groupOrder.contributions.reduce((sum, item) => sum + item.quantity, 0)
+    : 0;
   const showMobileCartBar =
     itemCount > 0 ||
+    Boolean(groupOrder) ||
     Boolean(orderPreview) ||
     Boolean(placedOrder) ||
     Boolean(cartMutationError) ||
@@ -464,35 +581,67 @@ export function ConversationalShell({
     };
   }, [cartDrawerOpen]);
 
-  const renderCartPanel = (panelFeedback: WorkspaceBanner | null) => (
-    <CartPanel
-      restaurantName={cartRestaurantName}
-      restaurantOpen={cartRestaurantOpen}
-      revision={cartRevision}
-      items={cartItems}
-      totalPaise={cartTotalPaise}
-      warnings={cartWarnings}
-      budgetPaise={budgetPaise}
-      delivery={effectiveDelivery}
-      preview={orderPreview}
-      placedOrder={placedOrder}
-      updating={cartUpdating}
-      pendingItemId={pendingItemId}
-      placingOrder={placingOrder}
-      mutationError={cartMutationError}
-      feedback={panelFeedback}
-      onQuantityChange={onCartQuantityChange}
-      onSubstituteItem={handleSubstituteItem}
-      onRefreshCart={onRefreshCart}
-      onDismissError={dismissActiveAlerts}
-      onFeedbackAction={handleFeedbackAction}
-      onRequestPreview={onRequestPreview}
-      onCancelPreview={onCancelPreview}
-      onConfirmOrder={onConfirmOrder}
-      onTrackOrder={onTrackOrder}
-      busy={busy}
-    />
-  );
+  const renderCartPanel = (panelFeedback: WorkspaceBanner | null) =>
+    groupOrder ? (
+      <SharedGroupCartPanel
+        group={groupOrder}
+        pendingContributionId={pendingGroupContributionId}
+        placingOrder={placingOrder}
+        onQuantityChange={onGroupQuantityChange}
+        onToggleReady={onToggleGroupReady}
+        onLeaveGroup={onLeaveGroupOrder}
+        onRefreshGroup={onRefreshGroupOrder}
+        onRequestCheckout={onRequestGroupCheckout}
+        onApproveCheckout={
+          onApproveGroupCheckout
+            ? (confirmationId, highValueApproved) => {
+                voice.cancelListening();
+                voice.stopSpeaking();
+                onApproveGroupCheckout(confirmationId, highValueApproved);
+              }
+            : undefined
+        }
+        onCancelCheckout={onCancelGroupCheckout}
+        busy={busy}
+      />
+    ) : (
+      <CartPanel
+        restaurantName={cartRestaurantName}
+        restaurantOpen={cartRestaurantOpen}
+        revision={cartRevision}
+        items={cartItems}
+        totalPaise={cartTotalPaise}
+        warnings={cartWarnings}
+        budgetPaise={budgetPaise}
+        delivery={effectiveDelivery}
+        preview={orderPreview}
+        placedOrder={placedOrder}
+        placingOrder={placingOrder}
+        updating={cartUpdating}
+        pendingItemId={pendingItemId}
+        mutationError={cartMutationError}
+        feedback={panelFeedback}
+        onQuantityChange={onCartQuantityChange}
+        onSubstituteItem={handleSubstituteItem}
+        onRefreshCart={onRefreshCart}
+        onDismissError={dismissActiveAlerts}
+        onFeedbackAction={handleFeedbackAction}
+        onRequestPreview={onRequestPreview}
+        onCancelPreview={onCancelPreview}
+        onConfirmOrder={
+          onConfirmOrder
+            ? (confirmationId, highValueApproved) => {
+                // Ensure voice recognition/synthesis never runs across checkout approval.
+                voice.cancelListening();
+                voice.stopSpeaking();
+                onConfirmOrder(confirmationId, highValueApproved);
+              }
+            : undefined
+        }
+        onTrackOrder={onTrackOrder}
+        busy={busy}
+      />
+    );
 
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--ma-paper)]">
@@ -526,10 +675,25 @@ export function ConversationalShell({
 
       <main className="mx-auto w-[min(1240px,94%)] flex-1 py-4 pb-44 lg:py-6 lg:pb-10">
         <div className="mb-4 space-y-3">
-          <PreferenceStrip
-            summary={preferences}
-            onEditPreferences={onEditPreferences}
-          />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1">
+              <PreferenceStrip
+                summary={preferences}
+                onEditPreferences={onEditPreferences}
+              />
+            </div>
+            {canStartGroupOrder &&
+              !groupOrder &&
+              !groupInvitation &&
+              onCreateGroupOrder && (
+                <div className="flex justify-end">
+                  <GroupOrderEntryButton
+                    disabled={busy || banner?.kind === "session_expired"}
+                    onClick={() => setCreateGroupOpen(true)}
+                  />
+                </div>
+              )}
+          </div>
           {activeBanner && (
             <div
               ref={bannerRef}
@@ -555,6 +719,71 @@ export function ConversationalShell({
             aria-label="Conversation with Twiggy Genie"
             className="flex min-w-0 flex-col gap-4"
           >
+            {groupInvitation && !groupOrder && (
+              <GroupInvitationJoinCard
+                invitation={groupInvitation}
+                defaultDiet={preferences.diet}
+                defaultAllergens={preferences.allergens}
+                joining={groupJoining}
+                errorMessage={groupActionError}
+                onJoin={onJoinGroupOrder}
+                onContinueSolo={onDismissGroupInvitation}
+              />
+            )}
+
+            {groupOrder && (
+              <GroupHostBar
+                group={groupOrder}
+                onCopyInviteLink={onCopyGroupInviteLink}
+                onToggleLock={onToggleGroupLock}
+                onRemoveParticipant={onRemoveGroupParticipant}
+                onEndGroup={onEndGroupOrder}
+                busy={busy}
+              />
+            )}
+
+            {personalization && (
+              <PersonalizedOrderingPanel
+                preferences={preferences}
+                personalization={personalization}
+                hasActiveConversation={turns.length > 0}
+                remainingBudgetPaise={remainingBudgetPaise}
+                pendingDishId={pendingItemId}
+                onReviewReorder={
+                  onReviewReorder
+                    ? (order) => {
+                        markFollowLatest();
+                        onReviewReorder(order);
+                      }
+                    : undefined
+                }
+                onReviewFrequentDish={
+                  onReviewFrequentDish
+                    ? (dish) => {
+                        markFollowLatest();
+                        onReviewFrequentDish(dish);
+                      }
+                    : undefined
+                }
+                onSelectRestaurant={handleSelectRestaurant}
+                onAddDish={handleAddDish}
+                onDishQuantityChange={onDishQuantityChange}
+                onFindSimilar={
+                  onFindSimilar
+                    ? (prompt) => {
+                        markFollowLatest();
+                        onFindSimilar(prompt);
+                      }
+                    : handleSendMessage
+                }
+                onEditPreferences={onEditPreferences}
+                onTogglePersonalization={onTogglePersonalization}
+                busy={
+                  composerDisabled || busy || banner?.kind === "session_expired"
+                }
+              />
+            )}
+
             {turns.length === 0 ? (
               <EmptyConversationState
                 preferences={preferences}
@@ -579,6 +808,17 @@ export function ConversationalShell({
                       turn={turn}
                       remainingBudgetPaise={remainingBudgetPaise}
                       pendingDishId={pendingItemId}
+                      speechOutput={
+                        voiceEnabled
+                          ? {
+                              supported: voice.synthesisSupported,
+                              speakingTurnId: voice.speakingTurnId,
+                              muted: voice.muted,
+                              onSpeak: voice.speakTurn,
+                              onStop: voice.stopSpeaking,
+                            }
+                          : undefined
+                      }
                       onAddDish={handleAddDish}
                       onDishQuantityChange={onDishQuantityChange}
                       onSelectRestaurant={handleSelectRestaurant}
@@ -624,11 +864,15 @@ export function ConversationalShell({
                 </div>
               )}
               <MessageComposer
+                value={composerText}
+                onValueChange={setComposerText}
                 onSend={handleSendMessage}
                 onStop={onStopStream}
                 streaming={streaming}
                 hinglishEnabled={hinglishEnabled}
                 voiceEnabled={voiceEnabled}
+                hasPendingPreview={Boolean(orderPreview)}
+                voice={voice}
                 onVoiceTrigger={onVoiceTrigger}
                 disabled={
                   composerDisabled || busy || banner?.kind === "session_expired"
@@ -697,26 +941,33 @@ export function ConversationalShell({
                   />
                 )}
                 <span className="ma-nums truncate">
-                  {effectiveCartFeedback
-                    ? `${effectiveCartFeedback.title} · ${itemCount > 0 ? rupees(cartTotalPaise) : "View details"}`
-                    : cartMutationError
-                      ? `Cart alert · ${rupees(cartTotalPaise)}`
-                      : orderPreview
-                        ? `Approval ready · ${rupees(orderPreview.totalPaise)}`
-                        : placedOrder && itemCount === 0
-                          ? `Order confirmed · ${rupees(placedOrder.totalPaise)}`
-                          : `${itemCount} ${itemCount === 1 ? "item" : "items"} · ${rupees(cartTotalPaise)}`}
+                  {groupOrder
+                    ? groupOrder.checkoutSummary &&
+                      groupOrder.permissions.role === "host"
+                      ? `Host review ready · ${rupees(groupOrder.checkoutSummary.totalPaise)}`
+                      : `Group cart (${groupItemCount}) · ${rupees(groupOrder.totalPaise)}`
+                    : effectiveCartFeedback
+                      ? `${effectiveCartFeedback.title} · ${itemCount > 0 ? rupees(cartTotalPaise) : "View details"}`
+                      : cartMutationError
+                        ? `Cart alert · ${rupees(cartTotalPaise)}`
+                        : orderPreview
+                          ? `Approval ready · ${rupees(orderPreview.totalPaise)}`
+                          : placedOrder && itemCount === 0
+                            ? `Order confirmed · ${rupees(placedOrder.totalPaise)}`
+                            : `${itemCount} ${itemCount === 1 ? "item" : "items"} · ${rupees(cartTotalPaise)}`}
                 </span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1">
                 <span>
-                  {effectiveCartFeedback || cartMutationError
-                    ? "Details"
-                    : orderPreview
-                      ? "Review"
-                      : placedOrder && itemCount === 0
-                        ? "Order details"
-                        : "View cart"}
+                  {groupOrder
+                    ? "Group cart"
+                    : effectiveCartFeedback || cartMutationError
+                      ? "Details"
+                      : orderPreview
+                        ? "Review"
+                        : placedOrder && itemCount === 0
+                          ? "Order details"
+                          : "View cart"}
                 </span>
                 <ChevronUp size={15} aria-hidden="true" />
               </span>
@@ -724,11 +975,15 @@ export function ConversationalShell({
           )}
 
           <MessageComposer
+            value={composerText}
+            onValueChange={setComposerText}
             onSend={handleSendMessage}
             onStop={onStopStream}
             streaming={streaming}
             hinglishEnabled={hinglishEnabled}
             voiceEnabled={voiceEnabled}
+            hasPendingPreview={Boolean(orderPreview)}
+            voice={voice}
             onVoiceTrigger={onVoiceTrigger}
             disabled={
               composerDisabled || busy || banner?.kind === "session_expired"
@@ -792,6 +1047,20 @@ export function ConversationalShell({
             {renderCartPanel(drawerFeedback)}
           </div>
         </div>
+      )}
+
+      {onCreateGroupOrder && (
+        <CreateGroupOrderDialog
+          open={createGroupOpen}
+          restaurantName={cartRestaurantName}
+          submitting={groupCreating}
+          errorMessage={groupActionError}
+          onClose={() => setCreateGroupOpen(false)}
+          onCreate={(draft) => {
+            onCreateGroupOrder(draft);
+            setCreateGroupOpen(false);
+          }}
+        />
       )}
     </div>
   );

@@ -9,6 +9,7 @@ process.env.NODE_ENV = "production";
 process.env.TWIGGY_AI_ENABLED = "false";
 process.env.TWIGGY_AI_DAILY_CALLS = "0";
 process.env.GEMINI_API_KEY = "";
+process.env.GEMINI_API_KEY_2 = "";
 dev();
 const next = (await import("next")).default;
 const port = Number(new URL(origin).port);

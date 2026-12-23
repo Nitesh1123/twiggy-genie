@@ -57,9 +57,24 @@ export async function snapshot(
 ): Promise<Snapshot> {
   state.cartRevision = cart.revision;
   state.cartRestaurantId = cart.restaurantId;
-  const m = cart.restaurantId
-    ? await tools.call("menu", { restaurantId: cart.restaurantId })
-    : null;
+  const seen = tools.displayMenu();
+  const sameMenu =
+    seen &&
+    !cart.warnings.length &&
+    seen.restaurant.restaurantId === cart.restaurantId &&
+    cart.items.every((line) =>
+      seen.items.some(
+        (d) =>
+          d.itemId === line.itemId &&
+          d.name === line.name &&
+          d.pricePaise === line.unitPaise,
+      ),
+    );
+  const m = !cart.restaurantId
+    ? null
+    : sameMenu
+      ? seen
+      : await tools.call("menu", { restaurantId: cart.restaurantId });
   const cartItems = cart.items.map((x) => {
     const d = m?.items.find((d) => d.itemId === x.itemId);
     return {
@@ -634,7 +649,8 @@ export async function respond(
           : p.delta
             ? item.quantity + p.delta
             : p.quantity;
-      if (!quantity || quantity > 99) return stop("quantity_limit");
+      if (!quantity || quantity < 1 || quantity > 99)
+        return stop("quantity_limit");
       const current = m.items.find((d) => d.itemId === item.itemId);
       if (!current?.eligible)
         return stop(current?.reasons[0] ?? "constraints_changed");

@@ -8,15 +8,16 @@ import {
 } from "@/server/agent/session";
 import { latest, runTurn } from "@/server/agent/chat";
 import { ChatError } from "@/server/agent/mcp";
+import { limit } from "@/server/limits";
 
 export const runtime = "nodejs";
 export const maxDuration = 45;
 export async function GET(request: Request) {
   try {
-    return Response.json(
-      await latest(await principal(request), request.signal),
-      { headers },
-    );
+    const uid = await principal(request);
+    const denied = await limit(uid, "read");
+    if (denied) return denied;
+    return Response.json(await latest(uid, request.signal), { headers });
   } catch (e) {
     return errorResponse(e);
   }
@@ -24,6 +25,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const uid = await principal(request);
+    const denied = await limit(uid, "chat");
+    if (denied) return denied;
     const result = chatInput.safeParse(
       await jsonBody(request).catch(() => null),
     );

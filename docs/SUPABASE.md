@@ -1,12 +1,22 @@
-# Supabase runbook
+# Supabase setup and migration history
 
-## Verified development project
+Use a dedicated project for development and a separate project for evaluation. Never point a deployment, preview or importer at a developer’s working database. The public checkout runs guest and fixture tests without either project.
 
-Supabase MCP matched the configured host to **twiggy-genie-dev**. Before setup, both the publishable and secret clients got PGRST205 on profiles. The management connection found zero public tables, no migration history, and zero auth users. The schema had never been applied. Issuing more permissions would not have created it.
+## Fresh project
 
-The original three local files ran first in embedded PostgreSQL. The connected MCP migration tool lacks a dry-run option, and the local CLI was signed out. Apply-migration calls on the verified development project returned success. Local filenames now match Supabase's recorded versions.
+1. Create an empty authorized Supabase project. Enable the Data API and automatic RLS. Keep automatic Data API grants to new tables off. Use a new checkout with no existing project link or development settings. Confirm the organization, region and reference independently and check for existing tables, Auth users and migration history. If anything already exists, follow the reconciliation procedure below.
+2. Review the [SQL files](../supabase/migrations/) in the following order. A new project needs all nine. Use an authenticated Supabase CLI with a verified project target and preview the pending set before applying. The commands below use CLI 3.7.0 syntax. Use the official interactive login and secure credential prompts. Never pass database passwords in commands.
 
-| Recorded version | Migration | Effect |
+```sh
+npx --yes supabase@3.7.0 login
+npx --yes supabase@3.7.0 link --project-ref YOUR_VERIFIED_FRESH_PROJECT_REF
+npx --yes supabase@3.7.0 migration list --remote
+npx --yes supabase@3.7.0 db push --remote --dry-run
+```
+
+3. Stop if any command fails or the plan differs. Only for a confirmed fresh project with approval to write, run `npx --yes supabase@3.7.0 db push --remote`. Recheck the ledger after applying. Review the [migration workflow](https://supabase.com/docs/guides/deployment/database-migrations) if using a different CLI version.
+
+| Local version | Migration | Effect |
 | --- | --- | --- |
 | 20261221082540 | foundation | 12 tables, signup trigger, RLS, grants and evaluation RPC |
 | 20261221082544 | catalog_import | Transactional service-only upserts |
@@ -16,35 +26,32 @@ The original three local files ran first in embedded PostgreSQL. The connected M
 | 20261221170737 | cart | Version locking and atomic cart mutations |
 | 20261221170741 | checkout | Confirmation, placement, cancellation and tracking |
 | 20261221174356 | agent_sessions | Private threads, requests, turn leases and inference metering |
+| 20261223104100 | deployment_guards | Admission limits, stream tickets, inference gate, evaluator retirement and guarded catalog import |
 
-**Do not replay these migrations.** Catalog queries confirmed all 12 public tables have primary keys, RLS, created_at and updated_at. The secret client can read their metadata. An anonymous request to profiles now gets 401 with PostgreSQL code 42501. The tutorial list has been removed.
+Check all 12 public and four private tables for RLS. Review grants and policies, including service-only RPCs, browser-role denials and the private operator routines. Confirm the inference gate is disabled. Check the managed RLS helper separately. The guarded routes and importer require the ninth migration. A database with eight migrations is incompatible with these routes.
 
-## Working locally
+## Existing database
 
-Use Node 24. For a new checkout, create .env.local from .env.example without overwriting any existing file. The [README](../README.md) lists the settings. Use the same project for every Supabase value. Restart Next when changing environment configuration.
+**Do not assume that an unfamiliar timestamp indicates missing SQL.** The evaluation project received the nine reviewed SQL payloads through Supabase MCP. The service assigned new remote versions. Applying them again can duplicate objects or fail partway through the migration sequence.
 
-For future CLI work, these PowerShell commands use the verified CLI 3.7.0 flags. MCP already handled this project's migrations. Local linking is optional. Sign in interactively, confirm the dashboard project name and link only to the matching reference. Keep credentials and login codes out of chat and command history.
+- Export or inspect the existing migration ledger read-only. Record remote version, migration name, application order and the hash of the actual applied SQL. For local checksums use `Get-FileHash supabase/migrations/*.sql -Algorithm SHA256` in PowerShell or `sha256sum supabase/migrations/*.sql` on Linux. Compare identical encodings and line endings. Preserve the raw hashes. Some Windows checkouts change LF to CRLF. If bytes differ, compare the full SQL after normalizing only CRLF to LF and record both results. In this release all nine original payloads matched the acceptance hashes. The first three Git blobs use different line endings from the original applied files. All nine agree after that single normalization. Stop on any unexplained difference.
+- Map each remote entry to a reviewed local file. If only names or timestamps are available, obtain the applied statements from the operator and independently inspect the schema and grants. A matching count alone is insufficient.
+- If the payloads already match, preserve the existing history and verified mapping. Do not push, replay, reset or repair history just to align filenames. For any future migration, reconcile the mapping and review a recovery plan first. Apply only genuinely missing changes with explicit approval.
 
-```powershell
-npx --yes supabase@3.7.0 login
-$ref = node --env-file=.env.local -p "new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).hostname.split('.')[0]"
-npx --yes supabase@3.7.0 link --project-ref $ref
-npx --yes supabase@3.7.0 migration list --remote
-npx --yes supabase@3.7.0 db push --remote --dry-run
-```
+## Local application and catalog
 
-For newly approved additive changes, inspect pending SQL before `npx --yes supabase@3.7.0 db push --remote`. Stop on any mismatch. No reset or history repair is part of setup. See [migration guidance](https://supabase.com/docs/guides/deployment/database-migrations).
+Use Node 24. Copy [.env.example](../.env.example) to `.env.local` only when absent. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the same project as the server-only `SUPABASE_SECRET_KEY`. Keep Gemini keys absent and inference disabled. Restart the local server after changing settings.
+
+The scripts deliberately pin their write targets. A new personal project is not an authorized seed destination by default. Use synthetic fixtures for independent testing. Authorized operators should follow [the importer procedure](IMPORT.md) and never bypass the pin. Keep the two environments’ credentials and identities separate.
 
 ## Authentication and testing
 
-Run `npm run dev -- --hostname 127.0.0.1 --port 3000`. In a separate PowerShell window run `npm run db:verify`, `npm run test:live` and `npm run test:eval-token`. Use a dedicated test project. Each successful live run creates two new Auth accounts and five evaluation users across those commands. The scripts do not print credentials or delete rows.
-
-The live test uses [provider-generated signup links](https://supabase.com/docs/reference/javascript/auth-admin-generatelink) with reserved addresses. It checks the returned redirect against the local origin, confirms one link via the SDK and the other via the app, and uses ordinary sessions to check profile ownership. The secret client only provisions links in this test. The generated redirect matched the local origin. Actual mailbox delivery and dashboard email template settings are unverified.
-
-Before testing inbox delivery, set the appropriate Site URL and trusted redirect allowlist in Authentication → URL Configuration. For this local test use the origin above. Configure Confirm signup following [the template guide](https://supabase.com/docs/guides/auth/auth-email-templates).
+For local testing use `http://127.0.0.1:3000` as the Site URL and allow the exact `/auth/confirm` URL on that origin. For production use only the permanent trusted HTTPS origin and corresponding callback. Keep email verification enabled. Configure [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for external recipients and verify inbox delivery. Disable link rewriting. Follow the [template guide](https://supabase.com/docs/guides/auth/auth-email-templates) to set Confirm signup.
 
 ```html
 <a href="{{ .SiteURL }}/auth/confirm#token_hash={{ .TokenHash }}">Confirm your email</a>
 ```
 
-The fragment stays out of HTTP access logs. Confirmation requires a click. Use only controlled real addresses for later inbox tests. Supabase [rejects example and test domains](https://supabase.com/docs/guides/auth/debugging/error-codes) in the public signup flow.
+The confirmation page reads the fragment after a deliberate click and clears it from history. Test fresh, expired and already-used links. A provider-generated test link exercises the exchange without verifying email delivery.
+
+`npm run test:live` and `npm run test:eval-token` create persistent identities. Use them only with an explicitly authorized test server and matching credentials after reviewing their targets. Ordinary public verification needs neither. Keep test credentials, generated links and responses out of reports.

@@ -29,7 +29,9 @@ export async function issueToken(profile: Preferences) {
     p_allergens: profile.allergens,
     p_digest: digest(token),
   });
-  return error || !data ? null : token;
+  if (error) return null;
+  if (data === null) return false; // SQL admission limit. No account was created.
+  return typeof data === "string" && data.length > 0 ? token : null;
 }
 
 // For the future /mcp transport. No role or subject comes from the caller.

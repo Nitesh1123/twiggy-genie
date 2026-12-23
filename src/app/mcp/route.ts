@@ -3,6 +3,7 @@ import { resolvePrincipal } from "@/server/auth/principal";
 import { createServer } from "@/server/mcp/tools";
 import { allowedOrigin, jsonBody } from "@/server/commerce/http";
 import { failure } from "@/server/commerce/service";
+import { limit } from "@/server/limits";
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "private, no-store" };
 export async function POST(request: Request) {
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
         status: 401,
         headers: { ...headers, "WWW-Authenticate": 'Bearer realm="twiggy"' },
       });
+    const denied = await limit(principal.userId, "mcp");
+    if (denied) return denied;
     const parsedBody = await jsonBody(request, 65536);
     // Stateless Streamable HTTP. Never share a transport or principal across requests.
     const server = createServer(principal.userId);
