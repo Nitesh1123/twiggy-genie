@@ -53,7 +53,7 @@ export async function authenticate(previous: string, form: FormData) {
     if (error)
       return "Sign-in failed. Check your email, password and email confirmation.";
   }
-  redirect("/profile");
+  redirect(mode === "login" ? "/order" : "/profile");
 }
 export async function signOut() {
   const client = await sessionClient(true);

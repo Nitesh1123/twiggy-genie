@@ -1,16 +1,19 @@
-import { canonical, rupees } from "@/lib/preferences";
+import { canonical, normalize, rupees } from "@/lib/preferences";
 import type { Cart, Menu } from "@/lib/commerce";
 import type { ChatTurn, DishRecommendation } from "@/components/ordering/types";
 import type { Criteria, State } from "./session";
 import type { Plan } from "./planner";
 import { candidates, askDishes } from "./references";
 import type { Tools } from "./mcp";
+import { nearbyDishes } from "./matching";
+import { mealTerms } from "./search-language";
 
 export function rules({ budgetPaise, allergens, diet }: Criteria) {
   return { budgetPaise, allergens, diet };
 }
 export function matchesTime(d: Menu["items"][number], c: Criteria) {
   return (
+    (c.maxPricePaise === undefined || d.pricePaise <= c.maxPricePaise) &&
     (!c.minutes || d.etaMinutes <= c.minutes) &&
     (c.spicy === undefined ||
       (d.spiceLevel !== null &&
@@ -62,17 +65,51 @@ export async function discover(
   const c = elsewhere ? { ...state.criteria, q: undefined } : state.criteria;
   state.options = [];
   delete state.selected;
-  const filters = { ...rules(c), eligibleOnly: true };
-  const menus = restaurantId
+  const filters = {
+    ...rules(c),
+    eligibleOnly: true,
+    maxPricePaise: c.maxPricePaise,
+  };
+  const alternatives = c.q?.includes(" or ") ? c.q.split(" or ") : undefined;
+  let menus = restaurantId
     ? [await tools.call("menu", { ...filters, restaurantId })]
     : ((
         await tools.call("search", {
           ...filters,
           openOnly: true,
           includeMenu: true,
-          q: c.q,
+          q: alternatives ? undefined : c.q,
         })
       ).menus ?? []);
+  if (alternatives && !restaurantId) {
+    menus = menus
+      .map((m) => ({
+        ...m,
+        items: m.items.filter((d) =>
+          alternatives.some(
+            (term) => term.trim() && normalize(d.name).includes(term),
+          ),
+        ),
+      }))
+      .filter((m) => m.items.length);
+  }
+  let approximate = false;
+  if (
+    !menus.length &&
+    !restaurantsOnly &&
+    !restaurantId &&
+    !alternatives &&
+    c.q &&
+    c.q !== "dessert"
+  ) {
+    const pool = await tools.call("search", {
+      ...filters,
+      openOnly: true,
+      includeMenu: true,
+    });
+    menus = nearbyDishes(pool.menus ?? [], c.q);
+    approximate = menus.length > 0;
+  }
   const available = menus.filter(
     (m) =>
       m.restaurant.open &&
@@ -86,6 +123,7 @@ export async function discover(
       .filter(
         (d) =>
           d.eligible &&
+          (!c.strictMeal || !c.meal || mealTerms[c.meal].test(d.name)) &&
           matchesTime(d, c) &&
           (elsewhere ||
             d.pricePaise <= (cart.remainingBudgetPaise ?? Infinity)) &&
@@ -94,12 +132,15 @@ export async function discover(
       )
       .map((d) => card(m, d)),
   );
+  const fit = (name: string) =>
+    Number((c.meal && mealTerms[c.meal].test(name)) || false);
   dishes.sort((a, b) =>
     c.sort === "cheap"
-      ? a.pricePaise - b.pricePaise
+      ? a.pricePaise - b.pricePaise ||
+        (c.quickAndCheap ? (a.etaMinutes ?? 0) - (b.etaMinutes ?? 0) : 0)
       : c.sort === "fast"
         ? (a.etaMinutes ?? 0) - (b.etaMinutes ?? 0)
-        : (b.rating ?? 0) - (a.rating ?? 0),
+        : fit(b.name) - fit(a.name) || (b.rating ?? 0) - (a.rating ?? 0),
   );
   if (restaurantsOnly) {
     const eligible = available.filter((m) =>
@@ -141,7 +182,9 @@ export async function discover(
     }
     clarify(
       turn,
-      "I couldn’t find an open, eligible match" +
+      (c.q === "dessert"
+        ? "I couldn’t find an open, eligible dessert"
+        : "I couldn’t find an open, eligible match") +
         (c.spicy === true ? " with spice level 4 or 5" : "") +
         (cart.items.length ? " at your cart’s restaurant" : "") +
         ". I kept your filters. Would you like to try a different dish?",
@@ -160,11 +203,18 @@ export async function discover(
     }));
   const best = state.options[0];
   turn.content =
+    (approximate
+      ? "Closest spelling match. Please check the dish name. "
+      : "") +
     (c.sort === "cheap"
       ? "Lowest price"
       : c.sort === "fast"
         ? "Quickest estimate"
-        : "Highest rated match") +
+        : c.meal
+          ? fit(best.name)
+            ? "Meal suggestion"
+            : "Open alternative for this meal"
+          : "Highest rated match") +
     " · " +
     best.name +
     " at " +
@@ -222,7 +272,9 @@ export async function explain(
     dish.name +
     " · " +
     rupees(dish.pricePaise) +
-    ", " +
+    ", about " +
+    dish.etaMinutes +
+    " min for delivery, including " +
     dish.prepMinutes +
     " min prep + " +
     dish.travelMinutes +

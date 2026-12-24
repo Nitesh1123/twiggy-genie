@@ -24,8 +24,9 @@ import {
   EmptyConversationState,
   MessageComposer,
   UserMessage,
+  WorkspaceUnavailableState,
 } from "./chat-thread";
-import { PreferenceStrip } from "./indicators";
+import { PreferenceStrip, resolveBudgetDisplay } from "./indicators";
 import {
   CreateGroupOrderDialog,
   GroupHostBar,
@@ -43,6 +44,7 @@ import type {
   GroupOrder,
 } from "./group-types";
 import type {
+  ActiveBudgetScope,
   ActivePreferenceSummary,
   CartItem,
   ChatTurn,
@@ -85,6 +87,9 @@ export interface ConversationalShellProps {
   banner?: WorkspaceBanner | null;
   awaitingReply?: boolean;
   streaming?: boolean;
+  retrying?: boolean;
+  /** Optional server-authoritative budget scope when a narrower conversational limit is active. */
+  budgetScope?: ActiveBudgetScope | null;
   suggestions?: readonly string[];
   headerNav?: AppHeaderNavItem[];
   mobileNav?: MobileNavItem[];
@@ -155,12 +160,16 @@ export interface ConversationalShellProps {
 
 function WorkspaceAlertBanner({
   banner,
+  dismissible = true,
+  retrying = false,
   onRetry,
   onAction,
   onDismiss,
   busy,
 }: {
   banner: WorkspaceBanner;
+  dismissible?: boolean;
+  retrying?: boolean;
   onRetry?: () => void;
   onAction?: (action: FeedbackAction) => void;
   onDismiss?: () => void;
@@ -231,15 +240,20 @@ function WorkspaceAlertBanner({
           !banner.actions?.some((a) => a.id === "retry") && (
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || retrying}
               onClick={onRetry}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-current/25 bg-white px-4 text-xs font-semibold hover:bg-black/[0.02]"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-current/25 bg-white px-4 text-xs font-semibold hover:bg-black/[0.02] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <RefreshCw size={13} aria-hidden="true" />
-              <span>Try again</span>
+              <RefreshCw
+                size={13}
+                aria-hidden="true"
+                className={retrying ? "animate-spin" : ""}
+              />
+              <span>{retrying ? "Retrying…" : "Try again"}</span>
             </button>
           )}
-        {onDismiss &&
+        {dismissible &&
+          onDismiss &&
           banner.kind !== "session_expired" &&
           !banner.actions?.some(
             (a) => a.id === "dismiss" || a.id === "keep_cart",
@@ -278,6 +292,8 @@ export function ConversationalShell({
   banner = null,
   awaitingReply = false,
   streaming = false,
+  retrying = false,
+  budgetScope = null,
   suggestions,
   headerNav,
   mobileNav,
@@ -343,6 +359,17 @@ export function ConversationalShell({
   const [composerText, setComposerText] = useState("");
   const [dismissedBanner, setDismissedBanner] =
     useState<WorkspaceBanner | null>(null);
+  const [retryInFlight, setRetryInFlight] = useState(false);
+  const retryGuardRef = useRef(false);
+  const retryTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+      }
+    };
+  }, []);
 
   const threadEndRef = useRef<HTMLDivElement>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
@@ -436,7 +463,19 @@ export function ConversationalShell({
       }
     : undefined;
 
-  const activeBanner = banner && banner !== dismissedBanner ? banner : null;
+  const isSessionExpired = banner?.kind === "session_expired";
+  const isInitialLoadFailure =
+    turns.length === 0 &&
+    composerDisabled &&
+    Boolean(banner) &&
+    !isSessionExpired;
+  const isInitializing =
+    turns.length === 0 && awaitingReply && composerDisabled && !banner;
+  const isBlockingBanner = isInitialLoadFailure || isSessionExpired;
+  const effectiveRetrying = retrying || retryInFlight;
+
+  const activeBanner =
+    banner && (isBlockingBanner || banner !== dismissedBanner) ? banner : null;
   const effectiveCartFeedback =
     cartFeedback ??
     (activeBanner && isCartScopedBanner(activeBanner) ? activeBanner : null);
@@ -448,8 +487,26 @@ export function ConversationalShell({
       : (cartMutationError ?? "");
 
   function dismissActiveAlerts() {
+    if (isBlockingBanner) return;
     if (banner) setDismissedBanner(banner);
     onDismissCartError?.();
+  }
+
+  function handleRetryBanner() {
+    if (!onRetryBanner || busy || effectiveRetrying || retryGuardRef.current) {
+      return;
+    }
+    retryGuardRef.current = true;
+    setRetryInFlight(true);
+    onRetryBanner();
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+    }
+    retryTimerRef.current = window.setTimeout(() => {
+      retryGuardRef.current = false;
+      setRetryInFlight(false);
+      retryTimerRef.current = null;
+    }, 650);
   }
 
   function handleFeedbackAction(action: FeedbackAction) {
@@ -474,7 +531,7 @@ export function ConversationalShell({
       return;
     }
     if (action.id === "retry") {
-      onRetryBanner?.();
+      handleRetryBanner();
       return;
     }
     if (action.id === "fresh_search" && action.prompt) {
@@ -485,7 +542,12 @@ export function ConversationalShell({
   }
 
   const budgetPaise = Math.round(preferences.budgetRupees * 100);
-  const remainingBudgetPaise = budgetPaise - cartTotalPaise;
+  const resolvedBudget = resolveBudgetDisplay(
+    budgetPaise,
+    cartTotalPaise,
+    budgetScope,
+  );
+  const remainingBudgetPaise = resolvedBudget.remainingPaise;
   const itemCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
   const groupItemCount = groupOrder
     ? groupOrder.contributions.reduce((sum, item) => sum + item.quantity, 0)
@@ -613,6 +675,7 @@ export function ConversationalShell({
         totalPaise={cartTotalPaise}
         warnings={cartWarnings}
         budgetPaise={budgetPaise}
+        budgetScope={budgetScope}
         delivery={effectiveDelivery}
         preview={orderPreview}
         placedOrder={placedOrder}
@@ -679,6 +742,7 @@ export function ConversationalShell({
             <div className="min-w-0 flex-1">
               <PreferenceStrip
                 summary={preferences}
+                budgetScope={budgetScope}
                 onEditPreferences={onEditPreferences}
               />
             </div>
@@ -694,7 +758,7 @@ export function ConversationalShell({
                 </div>
               )}
           </div>
-          {activeBanner && (
+          {activeBanner && !(turns.length === 0 && isBlockingBanner) && (
             <div
               ref={bannerRef}
               className={
@@ -705,7 +769,9 @@ export function ConversationalShell({
             >
               <WorkspaceAlertBanner
                 banner={activeBanner}
-                onRetry={onRetryBanner}
+                dismissible={!isBlockingBanner}
+                retrying={effectiveRetrying}
+                onRetry={onRetryBanner ? handleRetryBanner : undefined}
                 onAction={handleFeedbackAction}
                 onDismiss={dismissActiveAlerts}
                 busy={busy}
@@ -785,14 +851,27 @@ export function ConversationalShell({
             )}
 
             {turns.length === 0 ? (
-              <EmptyConversationState
-                preferences={preferences}
-                suggestions={suggestions}
-                onSelectSuggestion={handleSendMessage}
-                disabled={
-                  composerDisabled || busy || banner?.kind === "session_expired"
-                }
-              />
+              isBlockingBanner && activeBanner ? (
+                <WorkspaceUnavailableState
+                  preferences={preferences}
+                  banner={activeBanner}
+                  retrying={effectiveRetrying}
+                  onRetry={onRetryBanner ? handleRetryBanner : undefined}
+                  onEditPreferences={onEditPreferences}
+                />
+              ) : (
+                <EmptyConversationState
+                  preferences={preferences}
+                  suggestions={suggestions}
+                  onSelectSuggestion={handleSendMessage}
+                  initializing={isInitializing}
+                  disabled={
+                    composerDisabled ||
+                    busy ||
+                    banner?.kind === "session_expired"
+                  }
+                />
+              )
             ) : (
               <div
                 aria-live="polite"

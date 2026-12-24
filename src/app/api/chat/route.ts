@@ -9,6 +9,7 @@ import {
 import { latest, runTurn } from "@/server/agent/chat";
 import { ChatError } from "@/server/agent/mcp";
 import { limit } from "@/server/limits";
+import { memoryRequest } from "@/server/personalization/intent";
 
 export const runtime = "nodejs";
 export const maxDuration = 45;
@@ -32,6 +33,10 @@ export async function POST(request: Request) {
     );
     if (!result.success) throw new ChatError("invalid_input");
     const input = result.data;
+    if (request.headers.has("authorization")) {
+      if (input.action?.type === "memory" || input.action?.type === "meal_add")
+        throw new ChatError("forbidden");
+    } else if (!input.action) input.action = memoryRequest(input.message);
     const context = await session(uid, "begin", input);
     const abort = new AbortController();
     const signal = AbortSignal.any([

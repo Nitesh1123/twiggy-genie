@@ -213,11 +213,29 @@ sequenceDiagram
 
 The [key selector](src/server/agent/gemini.ts) chooses one server credential before dispatch. A valid application flag and cap, the database singleton and both owner and combined limits must permit a paid call. The original session meter marks a request once before the network call. A timeout can consume capacity without producing usage metadata. Both key slots share one budget. Clearing the operator gate stops new reservations. A dispatched call may still finish. Monitor actual billing separately.
 
+## Discovery and corrections
+
+The [language rules](src/server/agent/search-language.ts) separate meal timing and delivery location from literal dish names. The planner checks a named city against the saved profile. Mentioning a city cannot move an order there. An explicit alternative uses one eligible catalog search followed by local filtering. An ordinary meal preference affects ranking, while a meal-only request restricts matches. An empty dish list alone cannot establish that every kitchen is closed.
+
+A price or speed refinement keeps the current subject and relevant limits. A quantity correction must resolve to an existing line and agree with any stated prior count. Conflicting ordinals require clarification. Neither a plausible model proposal nor a historical choice can bypass the revision and approval checks. [Synthetic regressions](tests/integration/discovery-context.test.ts) exercise these cases without provider calls.
+
+## Returning customers and spending limits
+
+These changes apply to the candidate. Production on 24 December still runs `7b1f535`.
+
+The [personalization route](src/app/api/ordering/personalization/route.ts) accepts a browser session and checks its current thread. It rejects bearer requests. A preference update also requires an origin and a strict boolean. The account setting controls whether the app reads history. Pausing it preserves stored orders. [History](src/server/personalization/history.ts) uses the customer session, owner filter and RLS to read up to 20 delivered orders with delivery events. The panel shows at most three. A separate lookup supplies labels for past kitchens outside the current city using item IDs from validated history.
+
+[Recommendations](src/server/personalization/context.ts) rank eligible dishes using Asia/Kolkata meal periods. [Review](src/server/personalization/review.ts) checks the current catalog before offering a past choice. A past price or selection grants no checkout authority. Normal cart validation, preview and confirmation still apply.
+
+[Allowance](src/server/agent/spending.ts) takes the tightest applicable order cap and subtracts the cart total in paise, flooring the remainder at zero. An item ceiling filters individual dishes. A request to raise a limit needs an explicit scoped choice. The interface shows the saved profile budget alongside a narrower active limit.
+
 ## Streaming and recovery
 
 The [workspace](src/app/order/workspace.tsx) reads newline-delimited JSON. Tool steps can arrive during execution. Reply text is chunked after persistence, so time to first text includes model and tool latency. A snapshot can include a business rejection. Validate it before counting success. If delivery fails after a write, reload the owner snapshot with GET and compare request IDs before offering another action. A lost response does not roll back commerce.
 
 [Order events](src/app/api/orders/[orderId]/events/route.ts) authenticate and validate the ID before opening SSE. The server calls track_order up to five times at seven-second intervals and advertises a three-second reconnect. Terminal states stop tracking. One-way SSE keeps browser reconnection simple but still incurs polling and requires proxy buffering and timeout checks.
+
+The candidate separates process liveness at `GET /api/health` from [database readiness](src/app/api/ready/route.ts) at `GET /api/ready`. The latter runs import readiness and a null-principal limiter check concurrently under one six-second deadline. Only the expected true and false responses yield 200. Errors and timeouts yield a generic 503. Neither check proves email delivery.
 
 ## Deployment and data isolation
 
@@ -227,4 +245,4 @@ Serverless workers cannot rely on sticky sessions. The database owns leases and 
 
 ## Evaluation boundaries
 
-[Offline scoring tests](tests/unit/score.test.ts) check the scorer. Mock responses exercise routing without measuring a model. The [synthetic experiments](README.md#evaluation-results) compared proposed fields and observed outcomes separately. Controls and repairs count as application turns. Report missing provider usage separately. [Official evaluation](scripts/evaluate.ts) validates private inputs offline by default. Its live path needs separate approval. Keep expected answers in the scorer and inspect inconsistent cases before interpreting any aggregate.
+[Offline scoring tests](tests/unit/score.test.ts) check the scorer. Mock responses exercise routing without measuring a model. The [synthetic experiments](README.md#evaluation-results) compared proposed fields and observed outcomes separately. Controls and repairs count as application turns. Report missing provider usage separately. [Official evaluation](scripts/evaluate.ts) validates private inputs offline by default. The CLI rejects live execution. The [isolated runner](tests/integration/eval-rehearsal.test.ts) checks source and input hashes, model identity, an offline checkpoint and explicit approval before live dispatch. Its [SQLite ledger](scripts/eval-run.ts) binds a run to its inputs and limits. Each attempt reserves a unique case and turn before the request and reconciles the response with recorded usage. A failed request can still consume an attempt. The [semantic check](scripts/eval-semantic.ts) recognizes a limited request grammar. It flags unexpected writes and routes ambiguous cases to review. Finishing a script or obtaining a successful HTTP response alone earns no completion credit. Keep expected answers in the scorer and inspect inconsistent cases before interpreting any aggregate.

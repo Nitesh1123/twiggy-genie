@@ -1,5 +1,6 @@
 import type { Cart, Menu, Order } from "@/lib/commerce";
 import { normalize, rupees } from "@/lib/preferences";
+import { read } from "@/server/commerce/store";
 import type { Message, Snapshot } from "@/lib/chat";
 import type { ChatTurn, OrderTrackingData } from "@/components/ordering/types";
 import type { State } from "./session";
@@ -20,8 +21,10 @@ import {
   termOf,
 } from "./references";
 import { cartAnswer, orderAnswer, fastest } from "./questions";
-import { pricedChange } from "./feedback";
+import { pricedChange, rejectMatches } from "./feedback";
+import { allowance, guardIncrease, scopeQuestion } from "./spending";
 import { explicit, type Plan, merge } from "./planner";
+import { freshCatalog, review } from "../personalization/review";
 
 export function tracking(
   order: Order,
@@ -98,10 +101,12 @@ export async function snapshot(
   )
     delete state.pending;
   const active = state.pending;
+  const spending = allowance(cart, state);
   return {
     conversationId: id,
     turns: state.turns,
-    cart,
+    ...spending,
+    cart: { ...cart, remainingBudgetPaise: spending.remainingAllowancePaise },
     cartItems,
     cartRestaurantName: m?.restaurant.name,
     approval: active?.phase ?? "none",
@@ -124,6 +129,7 @@ export async function snapshot(
 }
 
 export async function respond(
+  uid: string,
   input: Message,
   state: State,
   tools: Tools,
@@ -150,6 +156,64 @@ export async function respond(
   state.cartRestaurantId = cart.restaurantId;
   const pick = resolveChoice(state, p, a?.type === "choice" ? a.id : undefined);
   delete state.clarification;
+  if (pick?.pending.spending) {
+    delete state.pending;
+    const { prior, mode } = pick.pending.spending;
+    const plan = pick.pending.plan;
+    if (mode === "raise") {
+      if (pick.ref !== "raise" || a?.type !== "choice") {
+        turn.content = "I kept your existing order limit.";
+        return cart;
+      }
+      state.criteria = merge(state.criteria, plan);
+    } else if (pick.ref === "each" && a?.type === "choice") {
+      state.criteria = merge(
+        { ...state.criteria, budgetPaise: prior },
+        { ...plan, budgetScope: "item" },
+      );
+    }
+    await discover(tools, state, turn, cart);
+    turn.content =
+      (state.criteria.maxPricePaise
+        ? "I applied the per-dish limit. "
+        : "I applied the total order limit. ") + turn.content;
+    return cart;
+  }
+  if (pick?.pending.memory) {
+    const similar = pick.pending.memory === "similar";
+    const byOrder = similar
+      ? pick.ref.startsWith("o:")
+      : pick.pending.memory === "orderId";
+    const ref = similar ? pick.ref.slice(2) : pick.ref;
+    return review(
+      uid,
+      {
+        type: "memory",
+        target: similar ? "similar" : "again",
+        source: byOrder ? { orderId: ref } : { itemId: ref },
+      },
+      state,
+      tools,
+      cart,
+      turn,
+      true,
+    );
+  }
+  if (a?.type === "memory") return review(uid, a, state, tools, cart, turn);
+  if (a?.type === "meal_add") {
+    delete state.pending;
+    const { itemId, pricePaise } = a;
+    const catalog = await freshCatalog(tools, state, cart);
+    const current = catalog.timeOfDay.dishes.find((d) => d.id === itemId);
+    if (
+      !current ||
+      current.pricePaise !== pricePaise ||
+      input.revision !== cart.revision
+    )
+      return stop("constraints_changed");
+    state.options = [current];
+    a = { type: "add", itemId };
+  }
   if (pick) {
     p = pick.pending.plan;
     a = undefined;
@@ -272,6 +336,15 @@ export async function respond(
   }
   if (!a && p.intent === "clarify") {
     if (p.invalidQuantity) return stop("quantity_limit");
+    if (p.checkoutGuard || p.dietGuard) {
+      clarify(
+        turn,
+        p.checkoutGuard
+          ? "Checkout requires a preview and your explicit confirmation. Your cart is unchanged."
+          : "I can’t override dietary restrictions in chat. Would you like options matching your saved diet?",
+      );
+      return cart;
+    }
     clarify(
       turn,
       pending
@@ -279,6 +352,29 @@ export async function respond(
         : "Would you like to find a dish, see your cart, or review an order?",
       pending ? ["Review cart"] : ["Show my cart", "Suggest vegetarian dishes"],
     );
+    return cart;
+  }
+  if (!a && p.intent === "eta") {
+    if (cart.restaurantId) {
+      const menu = await tools.call("menu", {
+        restaurantId: cart.restaurantId,
+        ...rules(state.criteria),
+      });
+      const lines = cart.items.map((l) =>
+        menu.items.find((d) => d.itemId === l.itemId),
+      );
+      turn.content =
+        menu.restaurant.open && lines.every((d) => d?.eligible)
+          ? "Estimated delivery for your cart is about " +
+            Math.max(...lines.map((d) => d!.etaMinutes)) +
+            " min, based on the slowest dish."
+          : "I can’t verify a delivery time for this cart right now.";
+    } else if (!state.options.length) {
+      clarify(turn, "Which dish would you like a delivery time estimate for?");
+    } else if (state.options.length > 1 && !state.selected) {
+      askDishes(state, turn, { intent: "select" }, state.options);
+      turn.content = "Which dish should I check the delivery time for?";
+    } else await explain(tools, state, { intent: "select" }, turn);
     return cart;
   }
   if (!a && ["explain", "allergens", "select"].includes(p.intent)) {
@@ -303,6 +399,34 @@ export async function respond(
         "Replace that with something cheaper",
       ],
     );
+    return cart;
+  }
+  if (a?.type === "starter") {
+    state.criteria = merge(state.criteria, { intent: "search" });
+    state.criteria.sort = a.sort === "cheap" ? "cheap" : undefined;
+    await discover(tools, state, turn, cart);
+    return cart;
+  }
+  const prior = state.criteria.budgetPaise;
+  const location = !a && p.city ? await read(uid) : undefined;
+  if (location && normalize(location.profile.city) !== p.city) {
+    state.options = [];
+    delete state.selected;
+    clarify(
+      turn,
+      "That location doesn’t match your delivery city. Please check your profile or search in your saved city.",
+    );
+    return cart;
+  }
+  if (!a && p.cartOnly && !cart.items.length) {
+    clarify(turn, "Your cart is empty. Which dish would you like to add?");
+    return cart;
+  }
+  if (!a && guardIncrease(cart, state, turn, p)) {
+    // Asking about a new price must not discard a simultaneous exclusion.
+    state.criteria = merge(state.criteria, { ...p, budgetINR: undefined });
+    state.options = [];
+    delete state.selected;
     return cart;
   }
   const browsing =
@@ -363,6 +487,17 @@ export async function respond(
       a?.type === "menu" ? a.restaurantId : undefined,
       p.intent === "restaurants",
     );
+    if (browsing && p.meal && !cart.items.length && !state.options.length) {
+      const places = (location ?? (await read(uid))).places;
+      if (places.length && places.every((place) => !place.open)) {
+        clarify(
+          turn,
+          "All listed restaurants in your city are closed right now. I kept your filters. Please try again later.",
+        );
+        return cart;
+      }
+    }
+    if (browsing) scopeQuestion(state, turn, p, prior);
     return cart;
   }
   if (a?.type === "preview" || (!a && p.intent === "preview")) {
@@ -451,8 +586,7 @@ export async function respond(
             (!!d.spiceLevel &&
               (c.spicy ? d.spiceLevel >= 4 : d.spiceLevel <= 2))),
       );
-      if (!matches.length && found.length)
-        return stop(found[0].exclusions[0] ?? "constraints_changed");
+      if (!matches.length && found.length) return rejectMatches(found);
       if (
         matches.length === 1 &&
         !displayed.some((d) => d.id === matches[0].id)
@@ -475,6 +609,22 @@ export async function respond(
       return cart;
     }
     const option = matches[0];
+    if (!id && p.index && p.target) {
+      const qualifier = normalize(p.target)
+        .replace(
+          /\b(first|second|third|fourth|fifth|one|dish|option|item|please)\b/g,
+          " ",
+        )
+        .replace(/\s+/g, " ")
+        .trim();
+      if (qualifier && !normalize(option.name).includes(qualifier)) {
+        clarify(
+          turn,
+          "That position and description don’t match. Which displayed dish should I add?",
+        );
+        return cart;
+      }
+    }
     if (!option.restaurantId) return stop("not_found");
     const m = await tools.call("menu", {
       restaurantId: option.restaurantId,
@@ -549,6 +699,15 @@ export async function respond(
       return cart;
     }
     const item = matches[0];
+    if (p.previousCount !== undefined && p.previousCount !== item.quantity) {
+      clarify(
+        turn,
+        "That line currently has " +
+          item.quantity +
+          " portions. Your cart is unchanged. What quantity do you want?",
+      );
+      return cart;
+    }
     const common = { revision: cart.revision, itemId: item.itemId };
     if (p.intent === "remove" && p.removal === "ask" && item.quantity > 1) {
       const closed = cart.warnings.includes("closed");

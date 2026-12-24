@@ -20,6 +20,9 @@ const groups = {
     "peanut oil",
   ],
   milk: [
+    "doodh",
+    "dudh",
+    "dahi",
     "dairy",
     "milk allergy",
     "dairy allergy",

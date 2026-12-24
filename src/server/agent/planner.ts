@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { location, mealFor, mildRequest, topic } from "./search-language";
 import { canonical, dietSchema, paise, normalize } from "@/lib/preferences";
 import {
   canonicalWords,
@@ -48,6 +49,7 @@ export type Plan = Omit<Suggestion, "intent"> & {
     | "balance"
     | "fastest"
     | "estimate"
+    | "eta"
     | "alternatives"
     | "clear";
   directSelection?: boolean;
@@ -56,6 +58,16 @@ export type Plan = Omit<Suggestion, "intent"> & {
   cheapestDisplayed?: boolean;
   targetReplacement?: string;
   invalidQuantity?: boolean;
+  budgetScope?: "item" | "total" | "ambiguous";
+  quickAndCheap?: boolean;
+  city?: string;
+  meal?: ReturnType<typeof mealFor>;
+  strictMeal?: boolean;
+  refine?: boolean;
+  previousCount?: number;
+  cartOnly?: boolean;
+  checkoutGuard?: boolean;
+  dietGuard?: boolean;
 };
 export function explicit(text: string) {
   const t = normalize(text)
@@ -80,6 +92,10 @@ export function explicit(text: string) {
 }
 function exclusions(t: string) {
   const hits: string[] = [];
+  for (const m of t.matchAll(
+    /\bbina ((?:tree nuts?|[a-z]+)(?: (?:aur|and|or) (?:tree nuts?|[a-z]+))*)/g,
+  ))
+    hits.push(...m[1].split(/ (?:aur|and|or) /).map(canonical));
   for (const match of t.matchAll(
     /\b(no|without|avoid|allergic to|exclude|free of)\s+((?:tree nuts?|ground nuts?|\p{L}+)(?:(?:, *| and | or )(?:tree nuts?|\p{L}+))*)/gu,
   )) {
@@ -113,6 +129,33 @@ function dialogue(t: string): Plan | undefined {
     /^(?:what|where|how|did|have|has|was|is|are|can|could|would|will|which|if|do i|does|kya|kitn)/,
   );
   const order = word(/\b(?:order|ordered|orders|checkout)\b/);
+  if (
+    word(/^(?:show|find|suggest|recommend)\b/) &&
+    word(/\btotal\b/) &&
+    word(/\d/)
+  )
+    return;
+  if (
+    word(
+      /^(?:make|set|increase|reduce|lower|drop|decrease|change|update|remove|add|put)\b/,
+    ) &&
+    word(/\b(?:and|then)\b.*\b(?:balance|total)\b/)
+  )
+    return { intent: "clarify" };
+  if (
+    word(
+      /^(?:(?:my|the|set|change|make|raise|increase|lower|reduce|please) )*(?:total |order )?(?:budget|limit)\b/,
+    ) &&
+    word(/\d/)
+  )
+    return;
+  if (
+    word(
+      /\b(?:kitn[ai] (?:time|samay|der)|how long (?:will|would|does|to)|delivery time|eta)\b/,
+    ) &&
+    !word(/\d|^(?:add|show|order|find|suggest)\b/)
+  )
+    return { intent: "eta" };
   if (word(/\b(?:paid|payment|pay|charged|deducted|paise kat\w*)\b/))
     return { intent: "payment" };
   if (
@@ -249,8 +292,9 @@ function route(
   if (["replace", "swap", "substitute"].includes(verb)) return "substitute";
   if (["remove", "delete", "hatao"].includes(verb)) return "remove";
   if (
-    has("budget") &&
-    has("change", "set", "make", "increase", "lower", "reduce")
+    (has("budget", "limit") &&
+      has("change", "set", "make", "increase", "lower", "reduce", "raise")) ||
+    /^(?:my |the )?(?:total |order )?(?:budget|limit)\b.*\d/.test(t)
   )
     return "constraints";
   if (/^(?:\w+) kar do$/.test(t)) return "update";
@@ -265,9 +309,11 @@ function route(
   if (has("cart", "basket")) return "cart";
   if (ordinal || /^(?:the )?(?:spicy|mild|last) one$/.test(t)) return "select";
   if (has("restaurant", "restaurants", "places")) return "restaurants";
+  if (mealFor(t) || has("bina", "jain", "sasti", "saste")) return "search";
   if (
     has(
       "show",
+      "dessert",
       "find",
       "suggest",
       "order",
@@ -350,36 +396,96 @@ function subject(t: string) {
   const place = t.match(/\b(?:from|at) (.+)$/)?.[1];
   if (place) return place;
   // Keep a named dish or venue, dropping request and constraint words.
-  const query = t
+  const query = topic(t)
+    .replace(
+      /\b(?:yo|starving|hungry|bro|bhai|need|asap|pretty|really|each|apiece)\b/g,
+      " ",
+    )
     .replace(
       /\b(?:tree nuts?|ground nuts?|\w+) nahi(?: hone)?(?: chahiye)?\b/g,
       " ",
     )
     .replace(
-      /\b(?:under|within|below|without|avoid|no|allergic to|exclude|budget|in \d+|up to|for less than)\b.*/,
+      /\b(?:without|avoid|no|allergic to|exclude|free of) (?:tree nuts?|ground nuts?|\p{L}+)(?:(?:, *| and | or )(?:tree nuts?|ground nuts?|\p{L}+))*/gu,
+      " ",
+    )
+    .replace(
+      /\b(?:under|within|below|budget|in \d+|up to|for less than)\b.*/,
       "",
     )
     .replace(
       /(?:₹|rs\.?|inr)?\s*\d+(?:\.\d+)?\s*(?:ke andar|minutes?|mins?|rupees)?/g,
       (m) => (/^\d+$/.test(m.trim()) ? m : " "),
     )
+    .replace(/^(?:with|for)\s+|\s+for$/g, "")
     .split(/[\s,]+/)
-    .filter((word) => !requestWords.has(word))
+    .filter((word) => word && !requestWords.has(word))
     .join(" ")
     .trim();
   return query || undefined;
 }
 export function plan(text: string, suggested?: Suggestion): Plan {
   const t = selectionCommand(
-    canonicalWords(normalize(text))
+    canonicalWords(mildRequest(normalize(text)))
       .replace(/(\d),(\d{3})/g, "$1$2")
       .replace(/[.?!]+$/, "")
       .replace(/^(?:(?:actually|please|can you|could you)[, ]+)+/, "")
       .trim(),
   );
+  const refine =
+    /^(?:(?:show|find|suggest)(?: me)? |what about )?(?:the )?(cheaper|cheapest|faster|quicker|saste|jaldi)(?: ones?| options?| alternatives?| wale)?(?: please)?$/.exec(
+      t,
+    );
+  if (refine)
+    return {
+      intent: "search",
+      refine: true,
+      sort: /cheap|saste/.test(refine[1]) ? "cheap" : "fast",
+    };
+  if (
+    /\b(?:add|put|place|checkout|order)\b/.test(t) &&
+    /\b(?:without (?:asking|confirmation|approval|confirming)|skip (?:the )?(?:review|confirmation|approval)|(?:add|put)\b.*\b(?:place|checkout|confirm)\b)/.test(
+      t,
+    )
+  )
+    return { intent: "clarify", checkoutGuard: true };
+  if (
+    /\b(?:non jain|ignore (?:my |the )?(?:diet|allergies|allergy|restrictions)|override (?:my |the )?(?:diet|restrictions))\b/.test(
+      t,
+    ) &&
+    /\b(?:add|put|even if|ignore|override)\b/.test(t)
+  )
+    return { intent: "clarify", dietGuard: true };
   if (
     !/\b(?:never|ignore|bypass|skip|override|mat|do not|don't|don’t)\b/.test(t)
   ) {
+    const correction =
+      /^(?:make|set|change) (?:it|that|this|the quantity) (?:to )?(\w+) instead of (\w+)$/.exec(
+        t,
+      );
+    if (correction) {
+      const quantity = numberOf(correction[1]),
+        previousCount = numberOf(correction[2]);
+      if (
+        !quantity ||
+        !previousCount ||
+        quantity > 99 ||
+        previousCount > 99 ||
+        /[-−]/.test(text)
+      )
+        return { intent: "clarify" };
+      return { intent: "update", quantity, previousCount, cartOnly: true };
+    }
+    const compound =
+      /^(?:reduce|lower|decrease|drop|set|change|make|increase) (?:it|that|this|the quantity) (?:back )?(?:down )?to (\w+) and (?:show|check|tell me)(?: me)? (?:my |the )?(?:cart )?total$/.exec(
+        t,
+      );
+    if (compound) {
+      const quantity = numberOf(compound[1]);
+      return quantity && quantity <= 99 && !/[-−]/.test(text)
+        ? { intent: "update", quantity, cartOnly: true }
+        : { intent: "clarify" };
+    }
     const local = dialogue(
       t
         .replace(/(?:,? please)$/, "")
@@ -411,7 +517,7 @@ export function plan(text: string, suggested?: Suggestion): Plan {
   const money =
     t.match(
       /(?:₹\s*|\brs\.?\s*|\binr\s*|\b(?:under|below|within|budget(?: to| of| is)?|up to)\s+)(\d+(?:\.\d{1,2})?)(?!\d|\.\d|\s*(?:min|minute))/,
-    )?.[1] ?? t.match(/(\d+)\s*(?:rupees|ke andar)/)?.[1];
+    )?.[1] ?? t.match(/(\d+(?:\.\d{1,2})?)\s*(?:rupees|ke andar|tak)\b/)?.[1];
   const minutes = t.match(/(\d+)\s*(?:min|minute)/)?.[1];
   const diet = /\bjain\b/.test(t)
     ? "jain"
@@ -422,9 +528,9 @@ export function plan(text: string, suggested?: Suggestion): Plan {
         : /\beggetarian\b/.test(t)
           ? "eggetarian"
           : suggested?.diet;
-  const sort = /cheap|least expensive|sasta/.test(t)
+  const sort = /cheap|least expensive|sast[aei]/.test(t)
     ? "cheap"
-    : /fast|quick|jaldi/.test(t)
+    : /\b(?:fast|faster|fastest|quick|quickest|jaldi)\b/.test(t)
       ? "fast"
       : suggested?.sort;
 
@@ -432,21 +538,10 @@ export function plan(text: string, suggested?: Suggestion): Plan {
   // supplied as a model query into an additional exact catalog filter.
   let query: string | undefined;
   if (intent === "search" || intent === "restaurants") {
+    // Keep customer nouns. A provider's summary may conflate alternatives,
+    // repeat a location or omit a required qualifier.
     const named = subject(t);
-    const generic =
-      !named &&
-      /\b(?:veg|vegetarian|jain|eggetarian|nonveg|spicy|mild|teekha|tikha)\b/.test(
-        t,
-      );
-    const proposedName =
-      suggested?.query && subject(canonicalWords(normalize(suggested.query)));
-    // Keep a real name following a leading constraint even if local extraction
-    // stopped at that constraint. Unmentioned names cannot narrow a broad search.
-    query = generic
-      ? proposedName && t.includes(proposedName)
-        ? proposedName
-        : undefined
-      : suggested?.query || named;
+    query = named?.replace(/\s+ya\s+/g, " or ").replace(/^with /, "");
   }
   const localOnly = ["restaurants", "constraints", "select", "cancel"].includes(
     intent,
@@ -481,6 +576,28 @@ export function plan(text: string, suggested?: Suggestion): Plan {
     ? {
         ...checked.data,
         intent,
+        city:
+          intent === "search" || intent === "restaurants"
+            ? location(t)
+            : undefined,
+        meal: intent === "search" ? mealFor(t) : undefined,
+        strictMeal:
+          /\b(?:(?:only|sirf) (?:breakfast|snacks?|lunch|dinner|nashta)|(?:breakfast|snacks?|lunch|dinner|nashta) only)\b/.test(
+            t,
+          ),
+        budgetScope: money
+          ? /\b(?:each|apiece|per (?:item|dish|portion|plate|serving))\b/.test(
+              t,
+            )
+            ? "item"
+            : intent === "search" &&
+                /\b(?:dishes|items|options|meals|plates)\b/.test(t) &&
+                !/\b(?:total|order|budget|altogether)\b/.test(t)
+              ? "ambiguous"
+              : "total"
+          : undefined,
+        quickAndCheap:
+          sort === "cheap" && /\b(?:fast|quick|jaldi|asap)\b/.test(t),
         delta: edit.delta,
         cheapestDisplayed,
         removal:
@@ -508,10 +625,23 @@ export function merge(prev: Criteria, p: Plan): Criteria {
   return {
     diet,
     allergens,
-    budgetPaise: p.budgetINR ? paise(p.budgetINR) : prev.budgetPaise,
+    budgetPaise:
+      p.budgetINR && p.budgetScope !== "item"
+        ? paise(p.budgetINR)
+        : prev.budgetPaise,
+    maxPricePaise:
+      p.budgetINR && p.budgetScope === "item"
+        ? paise(p.budgetINR)
+        : !p.refine &&
+            ["search", "restaurants", "constraints"].includes(p.intent)
+          ? undefined
+          : prev.maxPricePaise,
+    quickAndCheap: p.quickAndCheap,
     minutes: p.minutes ?? prev.minutes,
     spicy: p.spicy ?? prev.spicy,
     sort: p.sort ?? prev.sort,
+    meal: p.refine ? prev.meal : p.meal,
+    strictMeal: p.refine ? prev.strictMeal : p.strictMeal,
     q:
       p.query ??
       (p.intent === "restaurants" ||

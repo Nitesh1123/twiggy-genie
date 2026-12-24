@@ -38,9 +38,39 @@ export async function recentOrderIds(uid: string, history = false) {
     .parse(data)
     .map((x) => x.id);
 }
-export async function rpc(name: string, args: Record<string, unknown>) {
+// commerce_read intentionally omits kitchens outside the active city. Look up
+// labels only for missing IDs from the owner's validated delivery history.
+export async function pastKitchens(ids: string[]) {
+  if (!ids.length) return [];
+  const { data, error } = await serviceClient()
+    .from("menu_items")
+    .select("id,restaurant_id,restaurants(name,city,cuisine)")
+    .in("id", ids);
+  if (error) reject("unavailable");
+  return z
+    .array(
+      z.object({
+        id: z.string(),
+        restaurant_id: z.string(),
+        restaurants: z.object({
+          name: z.string(),
+          city: z.string(),
+          cuisine: z.string(),
+        }),
+      }),
+    )
+    .parse(data);
+}
+export async function rpc(
+  name: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+) {
   const db = serviceClient();
-  const { data, error } = await db.rpc(name, args);
+  const request = db.rpc(name, args);
+  const { data, error } = await (signal
+    ? request.abortSignal(signal)
+    : request);
   if (error) reject("unavailable");
   const failure = codes.safeParse(data?.error);
   if (failure.success) reject(failure.data);

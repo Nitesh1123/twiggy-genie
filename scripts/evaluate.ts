@@ -1,15 +1,16 @@
 // Private CLI. Dry run unless an operator explicitly enables an approved run.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
 import { catalog, coverage, root } from "./official.ts";
-import { score, summarize, type Case, type Observation } from "./score.ts";
+import type { Case, Observation } from "./score.ts";
 import type { Action, ChatEvent } from "../src/lib/chat.ts";
 const ceiling = 10_000_000;
 const ids = new Set<string>();
 export async function exercise(
   origin: string,
   test: Pick<Case, "text" | "profile">,
+  conversation?: string[],
+  checkpoint?: (event: Observation) => void,
 ) {
   const events: Observation[] = [];
   async function post(path: string, body: object, token?: string) {
@@ -53,25 +54,64 @@ export async function exercise(
         },
         token,
       );
-      const end = JSON.parse(
-        (await r.text()).trim().split("\n").at(-1)!,
-      ) as ChatEvent;
+      const stream = (await r.text())
+        .trim()
+        .split("\n")
+        .map((s) => JSON.parse(s) as ChatEvent);
+      const end = stream.pop();
+      if (
+        !end ||
+        stream.some((x) => x.type !== "tool_step" && x.type !== "text_delta")
+      )
+        throw Error("Incomplete stream");
+      const steps = stream.flatMap((x) =>
+        x.type === "tool_step" && x.step.status !== "running"
+          ? [
+              {
+                name: x.step.toolName,
+                status: x.step.status,
+                ms: x.step.durationMs,
+              },
+            ]
+          : [],
+      );
+      const kind = action ? ("control" as const) : ("language" as const);
       if (end.type === "snapshot") {
+        if (
+          !end.snapshot?.conversationId ||
+          !Array.isArray(end.snapshot.cart?.items) ||
+          !Array.isArray(end.snapshot.turns) ||
+          !Array.isArray(end.usage?.tools) ||
+          !Number.isSafeInteger(end.usage.calls) ||
+          (prior && prior.conversationId !== end.snapshot.conversationId)
+        )
+          throw Error("Invalid snapshot");
         events.push({
+          kind,
+          steps,
           snapshot: end.snapshot,
           usage: end.usage,
           rejection: end.rejection?.code,
         });
+        checkpoint?.(events.at(-1)!);
         if (end.rejection) return;
         return end.snapshot;
       }
       if (end.type === "error") {
-        events.push({ error: end.code, usage: end.usage });
+        events.push({ kind, steps, error: end.code, usage: end.usage });
+        checkpoint?.(events.at(-1)!);
         return;
       }
       throw Error("Incomplete stream");
     }
     let view = await turn(test.text);
+    if (conversation) {
+      for (const text of conversation) {
+        if (!view || view.order || view.orderPreview) break;
+        view = await turn(text);
+      }
+      return events;
+    }
     // Never use answer keys to select actions. Do not fabricate a choice or approve a purchase.
     if (
       view?.cart.items.length &&
@@ -121,46 +161,12 @@ async function main() {
     );
     return;
   }
-  const origin = process.env.BASE_URL ?? "";
-  const model = process.env.GEMINI_MODEL ?? "gemini-3.1-flash-lite";
-  if (
-    !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(origin) ||
-    process.env.TWIGGY_EVAL_APPROVED !== "40" ||
-    process.env.TWIGGY_AI_ENABLED !== "true" ||
-    !Number.isInteger(Number(process.env.TWIGGY_AI_DAILY_CALLS)) ||
-    !(
-      Number(process.env.TWIGGY_AI_DAILY_CALLS) > 0 &&
-      Number(process.env.TWIGGY_AI_DAILY_CALLS) <= 40
-    )
-  )
-    throw Error("Approval or limit missing");
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { encoding: "utf8", windowsHide: true }).trim();
-  console.log({
-    head: git("rev-parse", "HEAD"),
-    dirty: Boolean(git("status", "--porcelain")),
-    model,
-    started: new Date().toISOString(),
-    pricing: "USD per million, Flash-Lite 3.1 input 0.25 output 1.50",
-  });
-  const results: ReturnType<typeof score>[] = [];
-  for (const t of tasks) {
-    const start = Date.now();
-    const observations = await exercise(origin, {
-      profile: t.profile,
-      text: t.text,
-    });
-    const result = score(t, data, observations, Date.now() - start);
-    if (result.models.some((m) => m !== model)) throw Error("Unexpected model");
-    results.push(result);
-    console.log(JSON.stringify(result));
-  }
-  console.log(summarize(results));
+  throw Error(
+    "Unmetered live CLI disabled. Use the isolated evaluation runner.",
+  );
 }
 if (import.meta.main)
   main().catch(() => {
-    console.error(
-      "Evaluation halted. Check corpus, model, approval, origin and limits.",
-    );
+    console.error("Evaluation blocked");
     process.exitCode = 1;
   });

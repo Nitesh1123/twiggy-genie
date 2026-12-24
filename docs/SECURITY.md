@@ -7,6 +7,12 @@
 - Untrusted descriptions never enter eligibility logic. The import heuristic is an audit signal only. Tools must project typed fields, keep prose separate from instructions, and never forward scoring labels. Missing, ambiguous or unsupported allergen information blocks matches when exclusions apply. Ingredient declarations cannot establish medical safety.
 - PostgreSQL enforces [shared admission limits](API-CONTRACT.md#request-limits). Add upstream abuse controls before public use, especially for malformed or unauthenticated traffic. Keep evaluator issuance cookie-free. Review redirects, RLS, revoked tokens, role grants and dependency updates.
 
+## Public registration and reviewer access
+
+Verify the exact production Site URL and its `/auth/confirm` redirect against the [Auth setup](SUPABASE.md). Supabase’s [default mail service](https://supabase.com/docs/guides/auth/auth-smtp) restricts recipients to project team addresses. For public email signup, verify custom SMTP, the sender domain, delivery limits and confirmation links with rewriting disabled. Test an external inbox, an expired link and a replay before advertising signup.
+
+Keep reviewer credentials out of the repository, issue trackers and screenshots. Arrange private delivery separately and retire temporary access after review. A preconfirmed login tests the application session only. Evaluator tokens authenticate API calls and cannot substitute for web login.
+
 ## Evaluator lifecycle
 
 Expiry and revocation block access. Data retirement is a separate, privileged operation. Revoke only a verified evaluator’s credential by its internal identity. Confirm the affected row and denied bearer access without logging token material.

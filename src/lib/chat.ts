@@ -10,6 +10,25 @@ import type {
 
 const id = z.string().trim().min(1).max(200);
 const action = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("starter"),
+    sort: z.enum(["rated", "cheap"]),
+  }),
+  z.strictObject({
+    type: z.literal("memory"),
+    target: z.enum(["last", "usual", "again", "yesterday", "similar", "meal"]),
+    source: z
+      .union([
+        z.strictObject({ orderId: z.uuid() }),
+        z.strictObject({ itemId: id }),
+      ])
+      .optional(),
+  }),
+  z.strictObject({
+    type: z.literal("meal_add"),
+    itemId: id,
+    pricePaise: z.int().positive(),
+  }),
   z.strictObject({ type: z.literal("choice"), id: z.uuid() }),
   z.strictObject({ type: z.literal("menu"), restaurantId: id }),
   z.strictObject({ type: z.literal("add"), itemId: id }),
@@ -35,7 +54,11 @@ export const chatInput = z.strictObject({
 });
 export type Message = z.infer<typeof chatInput>;
 export type Action = z.infer<typeof action>;
+export type MemoryAction = Extract<Action, { type: "memory" }>;
 export type Snapshot = {
+  activeBudgetPaise?: number;
+  remainingAllowancePaise?: number;
+  itemLimitPaise?: number;
   conversationId: string;
   turns: ChatTurn[];
   cart: Cart;

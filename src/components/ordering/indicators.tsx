@@ -11,7 +11,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { diets, rupees } from "@/lib/preferences";
+export { resolveBudgetDisplay, type ResolvedBudgetDisplay } from "./recovery";
 import type {
+  ActiveBudgetScope,
   ActivePreferenceSummary,
   DishKind,
   PriceBand,
@@ -387,15 +389,26 @@ export function EligibilityBadges({
 
 export function PreferenceStrip({
   summary,
+  budgetScope,
   onEditPreferences,
 }: {
   summary: ActivePreferenceSummary;
+  budgetScope?: ActiveBudgetScope | null;
   onEditPreferences?: () => void;
 }) {
   const allergenText =
     summary.allergens.length > 0
       ? `Avoid ${summary.allergens.map(formatAllergenLabel).join(", ")}`
       : "No allergens selected";
+  const savedBudgetPaise =
+    budgetScope?.profileBudgetPaise ?? Math.round(summary.budgetRupees * 100);
+  const hasNarrowerLimit = Boolean(
+    budgetScope?.conversationLimitPaise !== null &&
+    budgetScope?.conversationLimitPaise !== undefined &&
+    budgetScope.conversationLimitPaise > 0 &&
+    budgetScope.conversationLimitPaise < savedBudgetPaise,
+  );
+  const limitLabel = budgetScope?.limitSourceLabel?.trim() || "Chat limit";
 
   return (
     <div
@@ -441,8 +454,26 @@ export function PreferenceStrip({
             aria-hidden="true"
             className="text-[var(--ma-primary)]"
           />
-          ₹{summary.budgetRupees.toLocaleString("en-IN")}
+          {hasNarrowerLimit
+            ? `Saved ${rupees(savedBudgetPaise)}`
+            : rupees(savedBudgetPaise)}
         </span>
+        {hasNarrowerLimit && budgetScope?.conversationLimitPaise && (
+          <span className="ma-nums inline-flex items-center gap-1 rounded-full border border-[#EAB965] bg-[var(--ma-turmeric-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ma-turmeric-ink)]">
+            <span>
+              {limitLabel} {rupees(budgetScope.conversationLimitPaise)}
+            </span>
+            {budgetScope.remainingAllowancePaise !== null &&
+              budgetScope.remainingAllowancePaise !== undefined && (
+                <span className="opacity-90">
+                  ·{" "}
+                  {budgetScope.remainingAllowancePaise < 0
+                    ? `${rupees(Math.abs(budgetScope.remainingAllowancePaise))} over`
+                    : `${rupees(budgetScope.remainingAllowancePaise)} left`}
+                </span>
+              )}
+          </span>
+        )}
       </div>
 
       {onEditPreferences && (

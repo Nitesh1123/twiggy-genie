@@ -20,8 +20,15 @@ import {
   X,
 } from "lucide-react";
 import { rupees } from "@/lib/preferences";
-import { DietaryMark, EtaDisplay, JainBadge, PriceDisplay } from "./indicators";
+import {
+  DietaryMark,
+  EtaDisplay,
+  JainBadge,
+  PriceDisplay,
+  resolveBudgetDisplay,
+} from "./indicators";
 import type {
+  ActiveBudgetScope,
   CartItem,
   DeliverySummary,
   FeedbackAction,
@@ -542,6 +549,7 @@ export interface CartPanelProps {
   totalPaise: number;
   warnings?: string[];
   budgetPaise?: number;
+  budgetScope?: ActiveBudgetScope | null;
   delivery?: DeliverySummary;
   preview?: OrderPreviewSummary | null;
   placedOrder?: PlacedOrderSummary | null;
@@ -571,6 +579,7 @@ export function CartPanel({
   totalPaise,
   warnings = [],
   budgetPaise,
+  budgetScope = null,
   delivery,
   preview,
   placedOrder,
@@ -591,13 +600,17 @@ export function CartPanel({
   busy = false,
 }: CartPanelProps) {
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
-  const remainingPaise =
-    budgetPaise !== undefined ? budgetPaise - totalPaise : undefined;
-  const overBudget = remainingPaise !== undefined && remainingPaise < 0;
-  const budgetPct =
-    budgetPaise && budgetPaise > 0
-      ? Math.min(100, Math.round((totalPaise / budgetPaise) * 100))
-      : 0;
+  const resolvedBudget =
+    budgetPaise !== undefined || budgetScope
+      ? resolveBudgetDisplay(
+          budgetPaise ?? budgetScope?.profileBudgetPaise ?? 0,
+          totalPaise,
+          budgetScope,
+        )
+      : null;
+  const remainingPaise = resolvedBudget?.remainingPaise;
+  const overBudget = resolvedBudget?.overBudget ?? false;
+  const budgetPct = resolvedBudget?.pct ?? 0;
   const isClosed = restaurantOpen === false;
   const disableMutations = busy || updating || placingOrder;
 
@@ -857,10 +870,14 @@ export function CartPanel({
             ))}
           </ul>
 
-          {budgetPaise !== undefined && (
+          {resolvedBudget && (
             <div className="space-y-1.5 rounded-xl bg-[var(--ma-paper)] p-3">
               <div className="ma-nums flex items-center justify-between gap-2 text-xs font-semibold">
-                <span className="text-[var(--ma-muted)]">Budget check</span>
+                <span className="text-[var(--ma-muted)]">
+                  {resolvedBudget.hasNarrowerChatLimit
+                    ? `${resolvedBudget.limitLabel} (${rupees(resolvedBudget.activeLimitPaise)})`
+                    : "Budget check"}
+                </span>
                 <span
                   className={
                     overBudget
@@ -869,10 +886,16 @@ export function CartPanel({
                   }
                 >
                   {overBudget
-                    ? `${rupees(Math.abs(remainingPaise!))} over budget`
+                    ? `${rupees(Math.abs(remainingPaise!))} over ${resolvedBudget.hasNarrowerChatLimit ? "limit" : "budget"}`
                     : `${rupees(remainingPaise!)} remaining`}
                 </span>
               </div>
+              {resolvedBudget.hasNarrowerChatLimit && (
+                <p className="ma-nums text-[11px] text-[var(--ma-muted)]">
+                  Saved profile budget {rupees(resolvedBudget.savedBudgetPaise)}{" "}
+                  · Narrower conversational limit active
+                </p>
+              )}
               <div className="h-2 overflow-hidden rounded-full bg-[#E8E0D4]">
                 <div
                   className={`h-full rounded-full transition-all ${

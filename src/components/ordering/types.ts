@@ -39,6 +39,21 @@ export interface ActivePreferenceSummary {
   accountMode: "guest" | "account";
 }
 
+/**
+ * Optional server-authoritative budget scope distinguishing the saved profile
+ * budget from a narrower conversational spending limit when both are active.
+ */
+export interface ActiveBudgetScope {
+  /** Saved profile/account budget in integer paise. */
+  profileBudgetPaise: number;
+  /** Optional more restrictive conversational spending limit in integer paise. */
+  conversationLimitPaise?: number | null;
+  /** Server-authoritative remaining allowance in integer paise. */
+  remainingAllowancePaise?: number | null;
+  /** Optional short label explaining the narrower limit (e.g. "Chat limit"). */
+  limitSourceLabel?: string;
+}
+
 export interface DeliverySummary {
   city: string;
   address?: string;

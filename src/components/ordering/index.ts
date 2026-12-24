@@ -3,6 +3,7 @@ export * from "./group-types";
 export * from "./adapters";
 export * from "./memory";
 export * from "./group-logic";
+export * from "./recovery";
 export * from "./speech";
 export * from "./use-voice-session";
 export * from "./food-artwork";

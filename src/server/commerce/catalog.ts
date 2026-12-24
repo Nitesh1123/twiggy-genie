@@ -36,12 +36,14 @@ export function check(s: State, r: Place, d: Item, c: Cart["constraints"]) {
   if (!r.open) why.push("closed");
   if (normalize(r.city) !== normalize(s.profile.city)) why.push("outside_city");
   const { diet, allergens = [], budgetPaise } = restrictions(s, c);
-  const result = eligibility(
+  // Evaluate diet independently. A concurrent price or allergy failure must
+  // never erase the evidence for a dietary conflict.
+  const dietCheck = eligibility(
     { ...d, pricePaise: d.price_paise },
     {
       diet: diet ?? s.profile.diet,
-      allergens,
-      budget: (budgetPaise ?? 0) / 100,
+      allergens: [],
+      budget: d.price_paise / 100,
     },
   );
   if (
@@ -52,14 +54,10 @@ export function check(s: State, r: Place, d: Item, c: Cart["constraints"]) {
     )
   )
     why.push("unknown_safety");
+  if (d.kind && !dietCheck.eligible) why.push("diet");
   if (allergens.some((a) => d.allergens?.map(canonical).includes(a)))
     why.push("allergen");
   if (d.price_paise > (budgetPaise ?? 0)) why.push("budget");
-  if (
-    !result.eligible &&
-    !why.some((w) => w !== "closed" && w !== "outside_city")
-  )
-    why.push("diet");
   return why;
 }
 function travel(r: Place, destination: Input<"menu">["destination"]) {

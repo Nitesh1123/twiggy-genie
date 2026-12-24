@@ -1,13 +1,16 @@
 "use client";
 
 import { useId, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
   ChevronRight,
   Languages,
+  LogIn,
   Mic,
   MicOff,
+  RefreshCw,
   RotateCcw,
   SendHorizontal,
   ShieldAlert,
@@ -16,6 +19,7 @@ import {
   Store,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
 } from "lucide-react";
 import { diets } from "@/lib/preferences";
@@ -30,6 +34,8 @@ import {
   PriceDisplay,
   SpiceLevelIndicator,
 } from "./indicators";
+import { buildProfileAwareSuggestions } from "./recovery";
+export { buildProfileAwareSuggestions } from "./recovery";
 import { OrderTrackingTimeline } from "./order-timeline";
 import { RestaurantSummaryCard } from "./restaurant-card";
 import {
@@ -43,26 +49,156 @@ import type {
   ChatTurn,
   ClarificationChoice,
   FeedbackAction,
+  WorkspaceBanner,
 } from "./types";
 
 export const DEFAULT_SUGGESTION_PROMPTS = [
-  "Spicy veg under ₹300",
+  "What should I eat right now?",
+  "What is the cheapest suitable option?",
   "Something ready in 30 minutes",
-  "Jain-friendly dinner",
   "Help me choose",
 ] as const;
 
+/**
+ * Accessible recovery panel shown whenever initial workspace initialization
+ * fails (503, 401/session expiry, network offline, interrupted init).
+ * Never displays "Ready" or interactive-looking starter suggestions while
+ * ordering controls are unavailable.
+ */
+export function WorkspaceUnavailableState({
+  preferences,
+  banner,
+  retrying = false,
+  onRetry,
+  onEditPreferences,
+}: {
+  preferences: ActivePreferenceSummary;
+  banner: WorkspaceBanner;
+  retrying?: boolean;
+  onRetry?: () => void;
+  onEditPreferences?: () => void;
+}) {
+  const isSession = banner.kind === "session_expired";
+  const isOffline = banner.kind === "network_offline";
+  const isInterrupted =
+    banner.code === "interrupted" || banner.kind === "warning";
+
+  const statusPill = isSession
+    ? "Session expired"
+    : isOffline
+      ? "Offline"
+      : isInterrupted
+        ? "Connection interrupted"
+        : "Service unavailable";
+
+  const heading = isSession
+    ? "Sign in again to continue ordering"
+    : isOffline
+      ? "You appear to be offline"
+      : isInterrupted
+        ? "Your ordering session didn’t finish loading"
+        : "Ordering service is temporarily unavailable";
+
+  const guidance = isSession
+    ? "Your session timed out. Sign in again to reload your saved preferences, cart, and order updates."
+    : isOffline
+      ? "Reconnect to the internet and retry. Your saved preferences stay intact and anything you typed remains preserved."
+      : "Your saved preferences and cart are safe. Retry to reconnect once the ordering service responds, or review your saved preferences in the meantime.";
+
+  return (
+    <section
+      role="alert"
+      aria-label="Workspace recovery"
+      className="ma-enter rounded-[22px] border border-[#F0C8C4] bg-[var(--ma-surface)] px-5 py-6 shadow-2xs sm:px-8 sm:py-8"
+    >
+      <div className="space-y-4">
+        <div className="inline-flex items-center gap-2">
+          <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--ma-error-tint)] text-[var(--ma-error)]">
+            {isOffline ? (
+              <WifiOff size={18} aria-hidden="true" />
+            ) : (
+              <AlertCircle size={18} aria-hidden="true" />
+            )}
+          </span>
+          <span className="rounded-full border border-[#F0B4AF] bg-[var(--ma-error-tint)] px-3 py-1 text-[11px] font-semibold text-[var(--ma-error)]">
+            {statusPill} · {preferences.city}
+          </span>
+        </div>
+
+        <div className="space-y-1.5">
+          <h1 className="ma-display text-2xl font-semibold leading-tight tracking-[-0.02em] text-[var(--ma-ink)] sm:text-[28px]">
+            {banner.title || heading}
+          </h1>
+          <p className="max-w-[56ch] text-sm leading-relaxed text-[var(--ma-muted)]">
+            {banner.message || guidance}
+          </p>
+          {banner.detail && (
+            <p className="ma-nums max-w-[56ch] text-xs leading-relaxed text-[var(--ma-muted)]">
+              {banner.detail}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          {isSession ? (
+            <Link
+              href={banner.actionHref || "/login"}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--ma-primary)] px-5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ma-primary-hover)]"
+            >
+              <LogIn size={14} aria-hidden="true" />
+              <span>{banner.actionLabel || "Sign in"}</span>
+            </Link>
+          ) : (
+            onRetry && (
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={onRetry}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--ma-primary)] px-5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ma-primary-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <RefreshCw
+                  size={14}
+                  aria-hidden="true"
+                  className={retrying ? "animate-spin" : ""}
+                />
+                <span>{retrying ? "Retrying…" : "Try again"}</span>
+              </button>
+            )
+          )}
+
+          {onEditPreferences && (
+            <button
+              type="button"
+              onClick={onEditPreferences}
+              className="inline-flex min-h-11 items-center rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] px-4 text-xs font-semibold text-[var(--ma-ink)] transition-colors hover:border-[var(--ma-primary)] hover:text-[var(--ma-primary)]"
+            >
+              Review preferences
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function EmptyConversationState({
   preferences,
-  suggestions = DEFAULT_SUGGESTION_PROMPTS,
+  suggestions,
   onSelectSuggestion,
   disabled = false,
+  initializing = false,
 }: {
   preferences: ActivePreferenceSummary;
   suggestions?: readonly string[];
   onSelectSuggestion?: (prompt: string) => void;
   disabled?: boolean;
+  initializing?: boolean;
 }) {
+  const effectiveSuggestions =
+    suggestions && suggestions.length > 0
+      ? suggestions
+      : buildProfileAwareSuggestions(preferences);
+
   return (
     <section
       aria-label="Start a conversation with Twiggy Genie"
@@ -74,7 +210,9 @@ export function EmptyConversationState({
             <div className="inline-flex items-center gap-2">
               <HandiMark size={38} className="rounded-xl shadow-xs" />
               <span className="rounded-full border border-[#EFD6C1] bg-[var(--ma-tint)] px-3 py-1 text-[11px] font-semibold text-[var(--ma-primary-hover)]">
-                Ready in {preferences.city}
+                {initializing
+                  ? `Connecting in ${preferences.city}…`
+                  : `Ready in ${preferences.city}`}
               </span>
             </div>
             <h1 className="ma-display pt-1 text-2xl font-semibold leading-tight tracking-[-0.025em] text-[var(--ma-ink)] sm:text-[32px]">
@@ -113,13 +251,13 @@ export function EmptyConversationState({
             Try asking
           </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {suggestions.map((prompt) => (
+            {effectiveSuggestions.map((prompt) => (
               <button
                 key={prompt}
                 type="button"
                 disabled={disabled || !onSelectSuggestion}
                 onClick={() => onSelectSuggestion?.(prompt)}
-                className="group flex min-h-12 items-center justify-between gap-2 rounded-xl border border-[#E7D5C4] bg-[var(--ma-tint)] px-4 py-2.5 text-left text-sm font-semibold text-[var(--ma-primary-hover)] transition-colors hover:border-[var(--ma-primary)] hover:bg-[#FFE9D8]"
+                className="group flex min-h-12 items-center justify-between gap-2 rounded-xl border border-[#E7D5C4] bg-[var(--ma-tint)] px-4 py-2.5 text-left text-sm font-semibold text-[var(--ma-primary-hover)] transition-colors hover:border-[var(--ma-primary)] hover:bg-[#FFE9D8] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
                   <Sparkles

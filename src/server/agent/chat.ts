@@ -1,12 +1,13 @@
 import "server-only";
 import type { Message, Emit, Usage, RejectionDetail } from "@/lib/chat";
 import type { ChatTurn } from "@/components/ordering/types";
-import { feedback, BudgetError } from "./feedback";
+import { feedback, DetailedError } from "./feedback";
 import { session } from "./session";
 import { ChatError, connect } from "./mcp";
 import { respond, snapshot } from "./ordering";
 import { explicit, plan } from "./planner";
 import { hints, propose, redact } from "./provider";
+import { refreshMemoryOptions } from "../personalization/review";
 
 const previewWords = new Set(
   "can you please show me the my a order cart basket review checkout check out preview summary".split(
@@ -66,6 +67,7 @@ export async function runTurn(
     const enabled =
       process.env.TWIGGY_AI_ENABLED === "true" &&
       !control &&
+      !(state.clarification?.memory && local.directSelection) &&
       ![
         "cart",
         "track",
@@ -74,6 +76,8 @@ export async function runTurn(
         "balance",
         "estimate",
         "fastest",
+        "eta",
+        "constraints",
         "clear",
         "alternatives",
         "remove",
@@ -142,8 +146,19 @@ export async function runTurn(
     };
     let rejection: RejectionDetail | undefined;
     try {
+      if (input.action?.type !== "memory" && state.memoryRef) {
+        await refreshMemoryOptions(uid, state);
+        if (!state.memoryRef && input.action?.type === "add")
+          throw new ChatError("stale_choice");
+      }
       const previousOptions = state.options;
-      cart = await respond(input, state, tools, cart, turn, p);
+      const previousMemory = state.memoryRef;
+      cart = await respond(uid, input, state, tools, cart, turn, p);
+      if (
+        state.options !== previousOptions &&
+        state.memoryRef === previousMemory
+      )
+        delete state.memoryRef;
       if (state.options !== previousOptions && state.options.length)
         state.optionsUntil = Date.now() + 5 * 60_000;
     } catch (error) {
@@ -167,7 +182,9 @@ export async function runTurn(
       )
         throw error;
       rejection =
-        error instanceof BudgetError ? error.details : feedback(error.message);
+        error instanceof DetailedError
+          ? error.details
+          : feedback(error.message);
       turn.content = rejection.message;
       turn.recoveryActions =
         rejection.code === "budget"

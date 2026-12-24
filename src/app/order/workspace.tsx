@@ -1,6 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { starters } from "@/lib/starters";
+import { buildFindSimilarPrompt } from "@/components/ordering/memory";
+import { usePersonalization } from "./use-personalization";
 import { ConversationalShell } from "@/components/ordering/conversational-shell";
 import {
   adaptCart,
@@ -62,6 +65,10 @@ export function Workspace({
     { thread: string; after?: string; user: ChatTurn; reply: ChatTurn }[]
   >([]);
   const [banner, setBanner] = useState<WorkspaceBanner | null>(null);
+  const { personalization, toggle, saving } = usePersonalization(
+    view,
+    setBanner,
+  );
   const [connection, setConnection] =
     useState<TrackingConnectionState>("reconnecting");
   const controller = useRef<AbortController | null>(null);
@@ -127,7 +134,7 @@ export function Workspace({
   }, [orderId, done]);
 
   async function send(message: string, action?: Action) {
-    if (controller.current || !view || draft.length) return;
+    if (controller.current || !view || draft.length || saving) return;
     sync.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
@@ -275,6 +282,16 @@ export function Workspace({
       }),
     });
   const busy = !!draft.length;
+  const profileBudgetPaise = Math.round(preferences.budgetRupees * 100);
+  const ceiling = Math.min(
+    view?.activeBudgetPaise ?? Infinity,
+    profileBudgetPaise,
+  );
+  const chips = starters(
+    preferences,
+    ceiling,
+    Boolean(personalization?.enabled && personalization.completedOrderCount),
+  );
   const showDraft = busy && !turns.some((turn) => turn.id === draft[0].id);
   const change = (itemId: string, quantity: number) =>
     void send(quantity ? "Set quantity to " + quantity : "Remove this item", {
@@ -289,7 +306,49 @@ export function Workspace({
   const retry = () => (last.current ? void send(last.current) : refresh());
   return (
     <ConversationalShell
+      personalization={personalization}
+      onTogglePersonalization={(enabled) => void toggle(enabled)}
+      onReviewReorder={(order) =>
+        void send("Review this delivery", {
+          type: "memory",
+          target: "again",
+          source: { orderId: order.orderId },
+        })
+      }
+      onReviewFrequentDish={(dish) =>
+        void send("Review this dish", {
+          type: "memory",
+          target: "again",
+          source: { itemId: dish.itemId },
+        })
+      }
+      onFindSimilar={(prompt) => {
+        // Resolve the component's display prompt locally. Never execute catalog text.
+        const order = personalization?.recentOrders.find(
+          (o) =>
+            buildFindSimilarPrompt({ ...o, dishName: o.items[0]?.dishName }) ===
+            prompt,
+        );
+        const dish = personalization?.frequentDishes.find(
+          (d) => buildFindSimilarPrompt(d) === prompt,
+        );
+        const source = order
+          ? { orderId: order.orderId }
+          : dish
+            ? { itemId: dish.itemId }
+            : undefined;
+        void send(
+          source ? "Suggest something similar" : "Show open meal options",
+          { type: "memory", target: source ? "similar" : "meal", source },
+        );
+      }}
       preferences={preferences}
+      budgetScope={{
+        profileBudgetPaise,
+        conversationLimitPaise: ceiling < profileBudgetPaise ? ceiling : null,
+        remainingAllowancePaise: view?.remainingAllowancePaise,
+        limitSourceLabel: "Order limit",
+      }}
       account
       signOutAction={signOut}
       headerNav={[
@@ -321,28 +380,40 @@ export function Workspace({
         preview
           ? {
               ...preview,
-              budgetPaise: Math.round(preferences.budgetRupees * 100),
+              budgetPaise: ceiling,
               approvalPhase: view?.approval === "extra" ? "extra" : "confirm",
             }
           : null
       }
       busy={busy}
-      composerDisabled={!view || banner?.kind === "session_expired"}
+      composerDisabled={!view || saving || banner?.kind === "session_expired"}
       streaming={busy}
       awaitingReply={!view && !banner}
-      suggestions={[
-        "Show vegetarian dishes under ₹300",
-        "What is the cheapest suitable option?",
-        "Show spicy dishes within 30 minutes",
-      ]}
+      suggestions={chips}
       onEditPreferences={() => router.push("/profile")}
-      onSendMessage={(text) => void send(text)}
+      onSendMessage={(text) => {
+        const idx = chips.indexOf(text);
+        if (idx === 0 || idx === 1)
+          void send(idx === 0 ? "Show dishes matching my profile" : text, {
+            type: "starter",
+            sort: idx === 0 ? "rated" : "cheap",
+          });
+        else void send(text);
+      }}
       onStopStream={() => controller.current?.abort()}
       onRetryBanner={retry}
       onRetryTurn={retry}
-      onAddDish={(itemId) =>
-        void send("Add this dish", { type: "add", itemId })
-      }
+      onAddDish={(itemId) => {
+        const meal = personalization?.timeOfDay?.dishes.find(
+          (d) => d.id === itemId,
+        );
+        void send(
+          "Add this dish",
+          meal
+            ? { type: "meal_add", itemId, pricePaise: meal.pricePaise }
+            : { type: "add", itemId },
+        );
+      }}
       onCartQuantityChange={change}
       onDishQuantityChange={change}
       onSelectRestaurant={(restaurantId) =>

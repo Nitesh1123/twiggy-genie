@@ -6,9 +6,13 @@ import { rpc } from "@/server/commerce/store";
 import { ChatError } from "./mcp";
 import type { Cart, Preview, Order } from "@/lib/commerce";
 import type { ChatTurn, DishRecommendation } from "@/components/ordering/types";
-import type { Message } from "@/lib/chat";
+import type { Message, MemoryAction } from "@/lib/chat";
 
 export type Criteria = Cart["constraints"] & {
+  meal?: import("@/components/ordering/types").MealPeriod;
+  strictMeal?: boolean;
+  maxPricePaise?: number;
+  quickAndCheap?: boolean;
   minutes?: number;
   spicy?: boolean;
   sort?: "cheap" | "fast";
@@ -17,11 +21,18 @@ export type Criteria = Cart["constraints"] & {
 import type { Plan } from "./planner";
 export type Choice = { id: string; ref: string; spiceLevel?: number | null };
 export type State = {
+  memoryRef?: {
+    source: NonNullable<MemoryAction["source"]>;
+    until: number;
+    revision: number;
+  };
   lastLine?: string;
   cartRevision?: number;
   cartRestaurantId?: string | null;
   optionsUntil?: number;
   clarification?: {
+    spending?: { prior?: number; mode: "scope" | "raise" };
+    memory?: "itemId" | "orderId" | "similar";
     until?: number;
     lineId?: string;
     choices: Choice[];

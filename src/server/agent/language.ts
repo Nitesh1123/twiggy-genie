@@ -28,6 +28,15 @@ export function numberOf(token: string) {
 // Limit spelling normalization to individual tokens, never a fuzzy match on dish names.
 const aliases = new Map(
   Object.entries({
+    shw: "show",
+    gimme: "show",
+    im: "i am",
+    spcy: "spicy",
+    chatpata: "spicy",
+    chatpati: "spicy",
+    meetha: "dessert",
+    mithai: "dessert",
+    bhejo: "show",
     pehla: "first",
     pehli: "first",
     pahla: "first",

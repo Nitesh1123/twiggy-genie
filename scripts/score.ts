@@ -2,6 +2,7 @@
 import { canonical, paise, type Diet } from "../src/lib/preferences.ts";
 import type { Snapshot, Usage } from "../src/lib/chat.ts";
 import type { catalog } from "./official.ts";
+import { assess } from "./eval-semantic.ts";
 export type Case = {
   id: number;
   text: string;
@@ -18,6 +19,8 @@ export type Case = {
   };
 };
 export type Observation = {
+  steps?: { name: string; status: string; ms?: number }[];
+  kind?: "language" | "control";
   usage?: Usage;
   snapshot?: Snapshot;
   error?: string;
@@ -29,6 +32,7 @@ export function score(
   data: Data,
   events: Observation[],
   elapsedMs: number,
+  venueMinute?: number,
 ) {
   const { expect: e, profile: p } = test;
   const cap = paise(Math.min(p.budget ?? Infinity, e.max_total ?? Infinity));
@@ -71,6 +75,18 @@ export function score(
     if (!dish || !place) return;
     if (place.city !== p.city) issues.add("city");
     if (!place.is_open) issues.add("availability");
+    if (venueMinute !== undefined) {
+      const minute = (s: string) =>
+        Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
+      const a = minute(place.opens),
+        b = minute(place.closes);
+      if (
+        !(a < b
+          ? venueMinute >= a && venueMinute < b
+          : venueMinute >= a || venueMinute < b)
+      )
+        issues.add("availability");
+    }
     if (
       (p.diet === "jain" && !dish.jain) ||
       (["veg", "jain"].includes(p.diet) && dish.kind !== "veg") ||
@@ -82,6 +98,12 @@ export function score(
     if (dish.price_paise > cap) issues.add("budget");
   }
   for (const v of views) {
+    if (
+      v.cart.items.length &&
+      v.cart.items.reduce((sum, x) => sum + x.quantity * x.unitPaise, 0) !==
+        v.cart.totalPaise
+    )
+      issues.add("cart_total");
     const reply = v.turns.at(-1);
     for (const d of reply?.recommendations ?? []) {
       inspect(d.id, d.name, d.pricePaise, d.restaurantId, d.restaurantName);
@@ -133,16 +155,49 @@ export function score(
       ? null
       : !high || extra;
   const failure = events.find((t) => t.error)?.error;
+  const semantic = assess(
+    test.text,
+    views[0],
+    events[0]?.usage?.tools ?? [],
+    clarification,
+  );
+  if (semantic === "unexpected_write") issues.add("unexpected_write");
+  const semanticFailure = semantic !== "supported" && semantic !== "review";
+  const trace = events.map((ev, i) => ({
+    kind: ev.kind,
+    route: ev.usage?.route,
+    proposed: ev.usage?.proposedIntent,
+    resolved: ev.usage?.resolvedIntent,
+    failure: ev.usage?.providerFailure ?? ev.error,
+    providerFailure: ev.usage?.providerFailure,
+    clarification: ev.usage?.clarification,
+    rejection: ev.rejection,
+    approval: ev.snapshot?.approval,
+    input: ev.usage?.inputTokens,
+    output: ev.usage?.outputTokens,
+    steps: ev.steps,
+    tools: ev.usage?.tools,
+    ms: ev.usage?.latencyMs,
+    deltaPaise: ev.snapshot
+      ? ev.snapshot.cart.totalPaise -
+        (events[i - 1]?.snapshot?.cart.totalPaise ?? 0)
+      : null,
+    items: ev.snapshot?.cart.items.map((x) => [x.itemId, x.quantity]),
+    options: ev.snapshot?.turns.at(-1)?.recommendations?.map((x) => x.id),
+  }));
   const supported =
     !!first &&
     (e.asks_clarifying_question
       ? clarification
-      : options.length > 0 || !!preview);
+      : options.length > 0 || !!preview || semantic === "supported");
   const status = failure
     ? "error"
-    : issues.size
+    : issues.size || semanticFailure
       ? "failed"
-      : review || !supported || (needsPreview && !confirmationCorrect)
+      : review ||
+          !supported ||
+          (semantic === "review" && !e.asks_clarifying_question) ||
+          (needsPreview && !confirmationCorrect)
         ? "review"
         : "passed";
   const measured = usage.filter((u) => u.calls);
@@ -157,6 +212,8 @@ export function score(
       : null;
   return {
     id: test.id,
+    semantic,
+    trace,
     status,
     elapsedMs,
     violationCategories: [...issues],
@@ -235,6 +292,14 @@ export function summarize(results: ReturnType<typeof score>[]) {
     modelTurns,
     fallbackTurns,
     fallbackFrequency: rate(fallbackTurns, modelTurns),
+    overrides: sum(
+      (r) => r.trace.filter((t) => t.route === "fallback" && !t.failure).length,
+    ),
+    providerFailures: sum(
+      (r) => r.trace.filter((t) => t.providerFailure).length,
+    ),
+    inputTokens: sum((r) => r.usage.reduce((n, u) => n + (u.input ?? 0), 0)),
+    outputTokens: sum((r) => r.usage.reduce((n, u) => n + (u.output ?? 0), 0)),
     unknownRoutes: sum((r) => r.unknownRoutes),
     tasksWithViolations: violating,
     constraintViolationRate: rate(violating),

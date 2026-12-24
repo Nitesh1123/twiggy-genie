@@ -56,10 +56,30 @@ export function feedback(code: string): RejectionDetail {
         : "cart";
   return { code, message: copy[code] ?? copy.unavailable, scope };
 }
-export class BudgetError extends ChatError {
+export class DetailedError extends ChatError {
   constructor(public details: RejectionDetail) {
-    super("budget");
+    super(details.code);
   }
+}
+// Several kitchens can list the same name. Only claim shared, verified failures.
+export function rejectMatches(found: { exclusions: string[] }[]): never {
+  const reasons = [
+    ["diet", "This dish conflicts with your diet."],
+    ["allergen", "It lists an allergen you avoid."],
+    ["unknown_safety", "I can’t verify the ingredients."],
+    ["closed", "The restaurant is closed."],
+    ["budget", "The price exceeds your budget."],
+  ].filter(
+    ([code]) => found.length && found.every((d) => d.exclusions.includes(code)),
+  );
+  if (!reasons.length) throw new ChatError("constraints_changed");
+  throw new DetailedError({
+    code: reasons[0][0],
+    scope: "cart",
+    message:
+      reasons.map(([, line]) => line).join(" ") +
+      " Your cart is unchanged. Please choose a different dish.",
+  });
 }
 // Enrich only an actual MCP denial. Never authorise a change from the local projection.
 export async function pricedChange(
@@ -89,7 +109,7 @@ export async function pricedChange(
         cart.items.map((l) => l.quantity + " × " + l.name).join(", ") +
         " in your cart."
       : "Your cart is still empty.";
-    throw new BudgetError({
+    throw new DetailedError({
       code: "budget",
       scope: "cart",
       attemptedTotalPaise,

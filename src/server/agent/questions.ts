@@ -6,6 +6,7 @@ import type { Tools } from "./mcp";
 import type { Plan } from "./planner";
 import { card, clarify, matchesTime, rules } from "./discovery";
 import { askDishes } from "./references";
+import { allowance } from "./spending";
 
 // These handlers have no mutation or approval path. A cart quote is never
 // evidence of a payment. All amounts are integer paise from this turn's view.
@@ -16,19 +17,14 @@ export function cartAnswer(
   turn: ChatTurn,
   lineId?: string,
 ) {
-  const {
-    items,
-    totalPaise: total,
-    remainingBudgetPaise: left,
-    warnings,
-  } = cart;
-  const limit =
-    left === undefined || warnings.includes("budget")
-      ? undefined
-      : total + left;
+  const { items, totalPaise: total, warnings } = cart;
+  const { remainingAllowancePaise: left, activeBudgetPaise: limit } = allowance(
+    cart,
+    state,
+  );
   const remaining =
-    limit === undefined
-      ? warnings.includes("budget")
+    limit === undefined || total > limit
+      ? warnings.includes("budget") || limit !== undefined
         ? "Your cart is already over budget."
         : "I can’t verify your remaining budget."
       : "You have " + rupees(left!) + " remaining.";
