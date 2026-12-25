@@ -14,6 +14,31 @@ const words = [
   "ten",
 ];
 export const ordinals = ["first", "second", "third", "fourth", "fifth"];
+const positionWords = new Set([
+  ...ordinals,
+  "last",
+  "one",
+  "dish",
+  "option",
+  "item",
+  "line",
+  "please",
+  "eligible",
+  "available",
+  "listed",
+  "displayed",
+  "shown",
+]);
+export function descriptor(target: string) {
+  return target
+    .replace(
+      /\s+(?:from|among) (?:these|those|listed|displayed|shown) (?:options|choices|items|dishes|results)$/,
+      "",
+    )
+    .split(" ")
+    .filter((w) => !positionWords.has(w))
+    .join(" ");
+}
 
 const counts = new Map(
   [...words, "ek", "do", "teen", "chaar"].map((word, i) => [
@@ -82,7 +107,24 @@ export function canonicalWords(t: string) {
 // Recognize a complete count expression before general edit routing. A trailing
 // "do" in an imperative is a helper verb, while the count at the front can be two.
 export function countEdit(t: string): Plan | undefined {
+  // Direction and resulting quantity are distinct from a relative count.
+  const result =
+    /^(?:(?:isko|iski|quantity|qty) )?(kam|badha) (?:karke|kar ke) (\w+) (?:kar do|karo|rakh do)$/.exec(
+      t,
+    );
+  if (result) {
+    const quantity = numberOf(result[2]);
+    return quantity && quantity <= 99
+      ? {
+          intent: "update",
+          cartOnly: true,
+          quantity,
+          direction: result[1] === "kam" ? "down" : "up",
+        }
+      : { intent: "clarify" };
+  }
   const tokens = t
+    .replace(/\b(first|second|third|fourth|fifth|last) one\b/g, "$1")
     .replace(/(?:,? please)$/, "")
     .replace(/ (?:kar|daal|badha) do$/, (s) =>
       s.startsWith(" kar") ? "" : s.slice(0, -3),
@@ -138,8 +180,11 @@ const editWords = new Set(
 // Word order differs between English and Hinglish. Require an explicit add verb.
 export function selectionCommand(t: string) {
   const match =
-    /^(?:the )?(first|second|third|fourth|fifth|last|cheapest)(?: wala| wali| one| option| item)? (?:add|daal)(?: kar)? (?:do|karo)$/.exec(
+    /^(?:the )?(first|second|third|fourth|fifth|last|cheapest)(?: wal[ai])?(?: one| option| item| dish)?(?: (\w+) (?:plates?|portions?|servings?))?(?: cart mein)? (?:add|daal)(?: kar)? (?:do|karo)$/.exec(
       t,
     );
-  return match ? "add the " + match[1] + " one" : t;
+  if (!match || (match[2] && numberOf(match[2]) === undefined)) return t;
+  return (
+    "add " + (match[2] ? match[2] + " of " : "") + "the " + match[1] + " one"
+  );
 }

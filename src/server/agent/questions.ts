@@ -27,7 +27,7 @@ export function cartAnswer(
       ? warnings.includes("budget") || limit !== undefined
         ? "Your cart is already over budget."
         : "I can’t verify your remaining budget."
-      : "You have " + rupees(left!) + " remaining.";
+      : "You have " + rupees(left!) + " remaining in your order budget.";
   const availability = warnings.includes("closed")
     ? " This restaurant is closed. Additions and checkout are unavailable. You can keep this cart, remove an item or find similar food elsewhere."
     : warnings.length

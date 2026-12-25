@@ -4,8 +4,9 @@ import type { ChatTurn } from "@/components/ordering/types";
 import { feedback, DetailedError } from "./feedback";
 import { session } from "./session";
 import { ChatError, connect } from "./mcp";
-import { respond, snapshot } from "./ordering";
-import { explicit, plan } from "./planner";
+import { respond, snapshot, visibleCart } from "./ordering";
+import { cartAnswer } from "./questions";
+import { agrees, explicit, plan } from "./planner";
 import { hints, propose, redact } from "./provider";
 import { refreshMemoryOptions } from "../personalization/review";
 
@@ -19,7 +20,7 @@ export async function latest(uid: string, signal: AbortSignal) {
   const { id, state } = await session(uid, "read");
   const tools = await connect(uid, signal, () => {});
   try {
-    const cart = await tools.call("view", {});
+    const cart = visibleCart(state, await tools.call("view", {}));
     if (state.order)
       state.order = await tools.call("track", { orderId: state.order.orderId });
     return await snapshot(id, state, tools, cart);
@@ -44,6 +45,7 @@ export async function runTurn(
   };
   const { id, state } = context;
   let finished = false;
+  let phase: NonNullable<Usage["applicationFailure"]> = "planning";
   let tools: Awaited<ReturnType<typeof connect>> | undefined;
   try {
     const control = input.action || explicit(input.message);
@@ -109,9 +111,9 @@ export async function runTurn(
           !["timeout", "quota", "unavailable", "transport"].includes(
             usage.providerFailure ?? "",
           ) ||
-          local.intent !== "search" ||
-          !local.diet ||
-          local.query ||
+          !["search", "restaurants"].includes(local.intent) ||
+          control ||
+          local.includeBalance ||
           state.pending ||
           state.clarification
         )
@@ -119,25 +121,27 @@ export async function runTurn(
       }
     }
     const p = suggestion ? plan(input.message, suggestion) : local;
+    usage.resolution = suggestion
+      ? agrees(suggestion, p)
+        ? "unchanged"
+        : "overridden"
+      : usage.providerFailure
+        ? "automatic_fallback"
+        : undefined;
+    // Preserve the legacy route accepted by existing metering consumers.
     usage.route = control
       ? "control"
-      : suggestion
-        ? suggestion.intent === p.intent &&
-          suggestion.quantity === p.quantity &&
-          suggestion.delta === p.delta &&
-          suggestion.index === p.index &&
-          (!suggestion.query || suggestion.query === p.query) &&
-          suggestion.budgetINR === p.budgetINR
-          ? "assisted"
-          : "fallback"
-        : usage.providerFailure
+      : usage.resolution === "unchanged"
+        ? "assisted"
+        : usage.resolution
           ? "fallback"
           : "rules";
     usage.proposedIntent = suggestion?.intent;
     usage.resolvedIntent =
       typeof control === "string" ? control : (input.action?.type ?? p.intent);
+    phase = "commerce";
     tools = await connect(uid, signal, emit);
-    let cart = await tools.call("view", {});
+    let cart = visibleCart(state, await tools.call("view", {}));
     const turn: ChatTurn = {
       role: "assistant",
       id: crypto.randomUUID(),
@@ -194,6 +198,11 @@ export async function runTurn(
             ]
           : [{ id: "refresh_cart", label: "Refresh cart" }];
     }
+    if ("includeBalance" in p && p.includeBalance && p.intent !== "cart") {
+      const primary = turn.content;
+      cartAnswer(cart, { intent: "balance" }, state, turn);
+      turn.content = primary + " " + turn.content;
+    }
     if (usage.providerFailure)
       turn.content = "AI is unavailable. I used local filters. " + turn.content;
     const view = await snapshot(id, state, tools, cart);
@@ -207,8 +216,10 @@ export async function runTurn(
       turn,
     );
     state.turns = state.turns.slice(-24);
+    phase = "persistence";
     await session(uid, "finish", input, state);
     finished = true;
+    phase = "stream";
     for (const text of turn.content.match(/\S+\s*/g) ?? [])
       emit({ type: "text_delta", text });
     emit({
@@ -229,7 +240,8 @@ export async function runTurn(
       : e instanceof ChatError
         ? e.message
         : "unavailable";
-    if (!usage.route && usage.calls) usage.route = "provider_error";
+    if (!usage.route && usage.providerFailure) usage.route = "provider_error";
+    else if (!signal.aborted) usage.applicationFailure = phase;
     emit({ type: "error", usage, code, rejection: feedback(code) });
   } finally {
     await tools?.close();

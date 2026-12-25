@@ -15,6 +15,7 @@ export type Criteria = Cart["constraints"] & {
   quickAndCheap?: boolean;
   minutes?: number;
   spicy?: boolean;
+  hottest?: boolean;
   sort?: "cheap" | "fast";
   q?: string;
 };
@@ -28,6 +29,7 @@ export type State = {
   };
   lastLine?: string;
   cartRevision?: number;
+  cartOrder?: string[];
   cartRestaurantId?: string | null;
   optionsUntil?: number;
   clarification?: {

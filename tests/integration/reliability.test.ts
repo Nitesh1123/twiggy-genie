@@ -74,12 +74,24 @@ it("exposes degraded discovery without repeating inference or executing an edit"
       tools: ["view_cart", "search_restaurants"],
     });
     await expect(send("Add the first item")).rejects.toThrow("ai_unavailable");
-    await expect(send("Find vegetarian daal")).rejects.toThrow(
-      "ai_unavailable",
-    );
+    const named = await send("Find vegetarian rice");
+    expect(named.usage).toMatchObject({
+      resolution: "automatic_fallback",
+      providerFailure: "unavailable",
+      calls: 1,
+    });
+    expect(named.answer?.recommendations?.map((d) => d.id)).toEqual(["rice"]);
+    const venues = await send("Find open restaurants in Pune");
+    expect(venues.usage).toMatchObject({
+      providerFailure: "unavailable",
+      resolvedIntent: "restaurants",
+    });
+    expect(venues.answer?.restaurants?.map((r) => r.restaurantId)).toEqual([
+      "r",
+    ]);
     expect((await send("Where is my order?")).usage.calls).toBe(0);
     expect((await send("Show me my cart")).cart.items).toHaveLength(0);
-    expect(attempts).toBe(3);
+    expect(attempts).toBe(4);
   } finally {
     globalThis.fetch = original;
   }
@@ -139,5 +151,112 @@ it("does not carry display data between customers or use it to validate a later 
     expect(denied.items[0].allergensNote).toMatch(/peanut/);
   } finally {
     await db.exec("update menu_items set allergens='{}' where id='rice'");
+  }
+});
+it("keeps invalid outputs closed, permits only transient read fallback, and separates application faults", async () => {
+  const { authorization } = await identity(500);
+  vi.stubEnv("TWIGGY_AI_ENABLED", "true");
+  vi.stubEnv("TWIGGY_AI_DAILY_CALLS", "30");
+  vi.stubEnv("GEMINI_KEY_SLOT", "1");
+  vi.stubEnv("GEMINI_API_KEY", "synthetic-" + "x".repeat(35));
+  const original = globalThis.fetch;
+  const marker = "undisclosed@example.invalid";
+  const responses = [
+    Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [
+              { text: JSON.stringify({ intent: "search", [marker]: true }) },
+            ],
+          },
+        },
+      ],
+      usageMetadata: { promptTokenCount: 100, totalTokenCount: 120 },
+    }),
+    new Response(null, { status: 503 }),
+    new Response(null, { status: 503 }),
+    Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [
+              { text: JSON.stringify({ intent: "search", diet: "veg" }) },
+            ],
+          },
+        },
+      ],
+      usageMetadata: { promptTokenCount: 100, totalTokenCount: 120 },
+    }),
+  ];
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://generativelanguage.googleapis.com/"))
+      return responses[calls++];
+    if (!String(url).startsWith("http://localhost:54321/rest/v1/"))
+      throw Error("Unexpected egress");
+    return original(url, init);
+  };
+  async function send(message: string) {
+    const r = await POST(
+      new Request("http://localhost/api/chat", {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({ message, requestId: crypto.randomUUID() }),
+      }),
+    );
+    const body = await r.text();
+    expect(body).not.toContain(marker);
+    expect(body).not.toContain(authorization);
+    return JSON.parse(body.trim().split("\n").at(-1)!);
+  }
+  try {
+    const search = "Show vegetarian food";
+    const invalid = await send(search);
+    expect(invalid).toMatchObject({
+      type: "error",
+      code: "ai_unavailable",
+      usage: {
+        route: "provider_error",
+        calls: 1,
+        tools: [],
+        providerFailure: "invalid_output",
+        outputDiagnostic: {
+          stage: "schema",
+          issues: [{ path: "$", code: "unrecognized_keys" }],
+        },
+      },
+    });
+    const a = await send(search),
+      b = await send(search);
+    for (const result of [a, b]) {
+      expect(result).toMatchObject({
+        type: "snapshot",
+        usage: {
+          route: "fallback",
+          calls: 1,
+          providerFailure: "unavailable",
+          tools: ["view_cart", "search_restaurants"],
+        },
+      });
+      expect(result.snapshot.cart.items).toHaveLength(0);
+    }
+    const ids = (result: Snapshot) =>
+      result.turns.at(-1)?.recommendations?.map((d) => d.id);
+    expect(ids(a.snapshot)?.length).toBeGreaterThan(0);
+    expect(ids(a.snapshot)).toEqual(ids(b.snapshot));
+    vi.spyOn(Client.prototype, "callTool").mockRejectedValueOnce(Error(marker));
+    const fault = await send(search);
+    expect(fault).toMatchObject({
+      type: "error",
+      usage: { calls: 1, applicationFailure: "commerce" },
+    });
+    expect(fault.usage.providerFailure).toBeUndefined();
+    expect(fault.usage.outputDiagnostic).toBeUndefined();
+    expect(calls).toBe(4);
+  } finally {
+    globalThis.fetch = original;
   }
 });

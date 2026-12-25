@@ -338,11 +338,14 @@ describe.skipIf(!mode)("isolated evaluation", () => {
               JSON.stringify(e.steps?.map((s) => s.name)) !==
                 JSON.stringify(u?.tools) ||
               e.snapshot?.order ||
+              (e.snapshot?.orderPreview &&
+                e.snapshot.orderPreview.totalPaise !==
+                  e.snapshot.cart.totalPaise) ||
               e.error ||
               halt
             ) {
               halt = true;
-              throw Error("Stop");
+              return "stop";
             }
             turn++;
             attempts = 0;

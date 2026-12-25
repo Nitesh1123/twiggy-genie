@@ -3,7 +3,7 @@ import type { Cart, Menu } from "@/lib/commerce";
 import type { ChatTurn, DishRecommendation } from "@/components/ordering/types";
 import type { Criteria, State } from "./session";
 import type { Plan } from "./planner";
-import { candidates, askDishes } from "./references";
+import { candidates, askDishes, conflicts } from "./references";
 import type { Tools } from "./mcp";
 import { nearbyDishes } from "./matching";
 import { mealTerms } from "./search-language";
@@ -58,13 +58,22 @@ export async function discover(
   turn: ChatTurn,
   cart: Cart,
   restaurantId?: string,
-  restaurantsOnly = false,
-  elsewhere = false,
+  mode: "restaurants" | "elsewhere" | "dishes" | Plan["kitchen"] = "dishes",
 ) {
+  const restaurantsOnly = mode === "restaurants",
+    elsewhere = mode === "elsewhere";
   // Alternatives are priced as a new cart. Never alter the existing cart here.
   const c = elsewhere ? { ...state.criteria, q: undefined } : state.criteria;
   state.options = [];
   delete state.selected;
+  const scoped = mode === "same" || mode === "different";
+  if (scoped) {
+    if (!cart.restaurantId) {
+      clarify(turn, "Which restaurant do you mean? Your cart is empty.");
+      return;
+    }
+    restaurantId = cart.restaurantId;
+  }
   const filters = {
     ...rules(c),
     eligibleOnly: true,
@@ -81,14 +90,18 @@ export async function discover(
           q: alternatives ? undefined : c.q,
         })
       ).menus ?? []);
-  if (alternatives && !restaurantId) {
+  // The menu tool takes a restaurant ID, but has no text search parameter.
+  const terms = scoped
+    ? c.q?.split(" or ")
+    : !restaurantId
+      ? alternatives
+      : undefined;
+  if (terms) {
     menus = menus
       .map((m) => ({
         ...m,
         items: m.items.filter((d) =>
-          alternatives.some(
-            (term) => term.trim() && normalize(d.name).includes(term),
-          ),
+          terms.some((term) => term.trim() && normalize(d.name).includes(term)),
         ),
       }))
       .filter((m) => m.items.length);
@@ -123,6 +136,8 @@ export async function discover(
       .filter(
         (d) =>
           d.eligible &&
+          (mode !== "different" ||
+            !cart.items.some((item) => item.itemId === d.itemId)) &&
           (!c.strictMeal || !c.meal || mealTerms[c.meal].test(d.name)) &&
           matchesTime(d, c) &&
           (elsewhere ||
@@ -140,7 +155,9 @@ export async function discover(
         (c.quickAndCheap ? (a.etaMinutes ?? 0) - (b.etaMinutes ?? 0) : 0)
       : c.sort === "fast"
         ? (a.etaMinutes ?? 0) - (b.etaMinutes ?? 0)
-        : fit(b.name) - fit(a.name) || (b.rating ?? 0) - (a.rating ?? 0),
+        : (c.hottest ? (b.spiceLevel ?? 0) - (a.spiceLevel ?? 0) : 0) ||
+          fit(b.name) - fit(a.name) ||
+          (b.rating ?? 0) - (a.rating ?? 0),
   );
   if (restaurantsOnly) {
     const eligible = available.filter((m) =>
@@ -154,10 +171,15 @@ export async function discover(
       ...r,
       priceBand: r.priceBand as 1 | 2 | 3 | 4 | null,
     }));
+    // Keep the visible dish list in venue order. Never resolve a dish ordinal
+    // from a hidden menu or from a previous search.
+    state.options = venues.flatMap((r) =>
+      dishes.filter((d) => d.restaurantId === r.restaurantId).slice(0, 1),
+    );
+    if (state.options.length) turn.recommendations = state.options;
     turn.content = venues.length
-      ? "Open restaurants with dishes that meet your filters. Select one to see its menu."
+      ? "Open restaurants by rating, with one eligible dish per restaurant in the same order. Choose a restaurant to see its menu or name a dish to add."
       : "No open restaurant has a dish matching these filters. Would you like to search another cuisine?";
-    state.options = [];
     delete state.selected;
     return;
   }
@@ -187,7 +209,10 @@ export async function discover(
         : "I couldn’t find an open, eligible match") +
         (c.spicy === true ? " with spice level 4 or 5" : "") +
         (cart.items.length ? " at your cart’s restaurant" : "") +
-        ". I kept your filters. Would you like to try a different dish?",
+        (c.allergens?.length
+          ? ". I kept your allergen exclusions"
+          : ". I kept your filters") +
+        ". Would you like to try a different dish?",
     );
     return;
   }
@@ -210,11 +235,13 @@ export async function discover(
       ? "Lowest price"
       : c.sort === "fast"
         ? "Quickest estimate"
-        : c.meal
-          ? fit(best.name)
-            ? "Meal suggestion"
-            : "Open alternative for this meal"
-          : "Highest rated match") +
+        : c.hottest
+          ? "Highest spice level"
+          : c.meal
+            ? fit(best.name)
+              ? "Meal suggestion"
+              : "Open alternative for this meal"
+            : "Highest rated match") +
     " · " +
     best.name +
     " at " +
@@ -243,6 +270,16 @@ export async function explain(
     state.options.find((d) => d.id === state.selected),
   );
   const chosen = options.length === 1 ? options[0] : undefined;
+  if (
+    chosen &&
+    p.intent === "select" &&
+    !p.directSelection &&
+    conflicts(p, chosen.name)
+  )
+    return clarify(
+      turn,
+      "That position and description don’t match. Which displayed dish do you mean?",
+    );
   if (!chosen?.restaurantId) {
     if (!options.length)
       return clarify(

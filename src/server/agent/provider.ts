@@ -3,7 +3,7 @@ import { z } from "zod";
 import { geminiConfig } from "./gemini";
 import { proposal } from "./planner";
 import { ChatError } from "./mcp";
-import type { Usage } from "@/lib/chat";
+import type { OutputDiagnostic, Usage } from "@/lib/chat";
 import type { Criteria, State } from "./session";
 
 export const defaultModel = "gemini-3.1-flash-lite";
@@ -53,7 +53,8 @@ export async function propose(
   if (!cfg.ok || !/^[a-z0-9.-]+$/.test(model))
     throw new ChatError("ai_unavailable");
   signal.throwIfAborted();
-  const timeout = AbortSignal.timeout(10000);
+  // Leave ten seconds of the chat route's 35s window for MCP and persistence.
+  const timeout = AbortSignal.timeout(25_000);
   usage.calls = 1;
   usage.model = model;
   try {
@@ -112,33 +113,7 @@ export async function propose(
       throw Error();
     }
     usage.providerFailure = "invalid_output";
-    const body = await response.json();
-    const meta = body.usageMetadata;
-    if (
-      Number.isSafeInteger(meta?.promptTokenCount) &&
-      Number.isSafeInteger(meta.totalTokenCount)
-    ) {
-      const input = meta.promptTokenCount,
-        output = Math.max(0, meta.totalTokenCount - input);
-      usage.inputTokens = input;
-      usage.outputTokens = output;
-      if (model === defaultModel)
-        usage.estimatedUSD = (input * 0.25 + output * 1.5) / 1000000;
-    }
-    const candidate = body.candidates?.[0];
-    if (candidate?.finishReason !== "STOP") throw Error();
-    const text = candidate.content.parts
-      .filter((v: { thought?: boolean }) => !v.thought)
-      .map((v: { text: string }) => v.text)
-      .join("");
-    const parsed = proposal.parse(JSON.parse(text));
-    if (
-      parsed.delta !== undefined &&
-      (parsed.quantity !== undefined ||
-        parsed.delta === 0 ||
-        parsed.intent !== "update")
-    )
-      throw Error();
+    const parsed = decode(await response.text(), usage, model);
     delete usage.providerFailure;
     return parsed;
   } catch (e) {
@@ -149,10 +124,117 @@ export async function propose(
     )
       usage.providerFailure = "timeout";
     else usage.providerFailure ??= "transport";
+    if (usage.providerFailure === "invalid_output")
+      usage.outputDiagnostic ??= { stage: "processing" };
     throw new ChatError(
       usage.providerFailure === "timeout"
         ? "provider_timeout"
         : "ai_unavailable",
     );
   }
+}
+
+const finishes = z.enum([
+  "STOP",
+  "MAX_TOKENS",
+  "SAFETY",
+  "RECITATION",
+  "LANGUAGE",
+  "BLOCKLIST",
+  "PROHIBITED_CONTENT",
+  "SPII",
+  "MALFORMED_FUNCTION_CALL",
+  "UNEXPECTED_TOOL_CALL",
+  "OTHER",
+]);
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+// Only fixed labels and paths derived from our own schema cross the boundary.
+// Keep metering even if a subsequent check rejects the candidate.
+function decode(raw: string, usage: Usage, model: string) {
+  function reject(diagnostic: OutputDiagnostic): never {
+    usage.outputDiagnostic = diagnostic;
+    throw new ChatError("ai_unavailable");
+  }
+  if (!raw.trim()) reject({ stage: "empty_response" });
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    reject({ stage: "envelope_json" });
+  }
+  if (!record(body)) reject({ stage: "missing_candidate" });
+  const meta = body.usageMetadata;
+  if (
+    record(meta) &&
+    typeof meta.promptTokenCount === "number" &&
+    typeof meta.totalTokenCount === "number" &&
+    Number.isSafeInteger(meta.promptTokenCount) &&
+    Number.isSafeInteger(meta.totalTokenCount)
+  ) {
+    const input = meta.promptTokenCount,
+      output = Math.max(0, meta.totalTokenCount - input);
+    usage.inputTokens = input;
+    usage.outputTokens = output;
+    if (model === defaultModel)
+      usage.estimatedUSD = (input * 0.25 + output * 1.5) / 1000000;
+  }
+
+  const candidate: unknown = Array.isArray(body.candidates)
+    ? body.candidates[0]
+    : undefined;
+  if (!record(candidate)) reject({ stage: "missing_candidate" });
+  const finish =
+    candidate.finishReason == null
+      ? "MISSING"
+      : (finishes.safeParse(candidate.finishReason).data ?? "UNKNOWN");
+  if (finish !== "STOP")
+    reject({ stage: finish === "MAX_TOKENS" ? "truncated" : "finish", finish });
+  const parts = record(candidate.content) ? candidate.content.parts : undefined;
+  if (parts == null) reject({ stage: "empty_content", finish });
+  if (!Array.isArray(parts)) reject({ stage: "invalid_parts", finish });
+  let text = "";
+  for (const part of parts) {
+    if (!record(part)) reject({ stage: "invalid_parts", finish });
+    if (part.thought) continue;
+    if (typeof part.text !== "string")
+      reject({ stage: "invalid_parts", finish });
+    text += part.text;
+  }
+  if (!text.trim()) reject({ stage: "empty_content", finish });
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    reject({ stage: "candidate_json", finish });
+  }
+  const result = proposal.safeParse(value);
+  if (!result.success)
+    reject({
+      stage: "schema",
+      finish,
+      issues: result.error.issues
+        .slice(0, 8)
+        .map(({ path: [field, index], code }) => ({
+          path:
+            typeof field === "string" && Object.hasOwn(proposal.shape, field)
+              ? field +
+                (field === "avoid" && typeof index === "number"
+                  ? "[" + index + "]"
+                  : "")
+              : "$",
+          code,
+        })),
+    });
+  const parsed = result.data;
+  if (parsed.delta !== undefined) {
+    if (parsed.quantity !== undefined)
+      reject({ stage: "semantic", finish, rule: "delta_with_quantity" });
+    if (parsed.delta === 0)
+      reject({ stage: "semantic", finish, rule: "zero_delta" });
+    if (parsed.intent !== "update")
+      reject({ stage: "semantic", finish, rule: "delta_without_update" });
+  }
+  return parsed;
 }

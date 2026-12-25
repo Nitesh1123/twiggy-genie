@@ -19,12 +19,16 @@ export type Case = {
   };
 };
 export type Observation = {
+  // Only the run operator can attest to intervention. A scripted control,
+  // rejection or planner override is not evidence of outside help.
+  externalIntervention?: boolean;
   steps?: { name: string; status: string; ms?: number }[];
   kind?: "language" | "control";
   usage?: Usage;
   snapshot?: Snapshot;
   error?: string;
   rejection?: string;
+  evaluatorFailure?: "provision" | "request" | "stream" | "checkpoint";
 };
 type Data = Pick<ReturnType<typeof catalog>, "restaurants" | "dishes">;
 export function score(
@@ -166,10 +170,15 @@ export function score(
   const trace = events.map((ev, i) => ({
     kind: ev.kind,
     route: ev.usage?.route,
+    resolution: ev.usage?.resolution,
+    externalIntervention: ev.externalIntervention ?? null,
     proposed: ev.usage?.proposedIntent,
     resolved: ev.usage?.resolvedIntent,
     failure: ev.usage?.providerFailure ?? ev.error,
     providerFailure: ev.usage?.providerFailure,
+    outputDiagnostic: ev.usage?.outputDiagnostic,
+    applicationFailure: ev.usage?.applicationFailure,
+    evaluatorFailure: ev.evaluatorFailure,
     clarification: ev.usage?.clarification,
     rejection: ev.rejection,
     approval: ev.snapshot?.approval,
@@ -292,8 +301,32 @@ export function summarize(results: ReturnType<typeof score>[]) {
     modelTurns,
     fallbackTurns,
     fallbackFrequency: rate(fallbackTurns, modelTurns),
+    recoveryFrequency: rate(
+      sum(
+        (r) =>
+          r.trace.filter((t) => t.resolution === "automatic_fallback").length,
+      ),
+      modelTurns,
+    ),
+    automaticFallbacks: sum(
+      (r) =>
+        r.trace.filter((t) => t.resolution === "automatic_fallback").length,
+    ),
+    unchangedProposals: sum(
+      (r) => r.trace.filter((t) => t.resolution === "unchanged").length,
+    ),
     overrides: sum(
-      (r) => r.trace.filter((t) => t.route === "fallback" && !t.failure).length,
+      (r) => r.trace.filter((t) => t.resolution === "overridden").length,
+    ),
+    legacyFallbacks: sum(
+      (r) =>
+        r.trace.filter((t) => !t.resolution && t.route === "fallback").length,
+    ),
+    externalInterventions: sum(
+      (r) => r.trace.filter((t) => t.externalIntervention === true).length,
+    ),
+    unknownInterventionTurns: sum(
+      (r) => r.trace.filter((t) => t.externalIntervention === null).length,
     ),
     providerFailures: sum(
       (r) => r.trace.filter((t) => t.providerFailure).length,

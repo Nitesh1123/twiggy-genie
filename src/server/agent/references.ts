@@ -7,6 +7,14 @@ import type { Choice, State } from "./session";
 import type { Plan } from "./planner";
 import { normalize, rupees } from "@/lib/preferences";
 import { ChatError } from "./mcp";
+import { descriptor } from "./language";
+
+// The index identifies a position, never permission to ignore a description.
+export function conflicts(p: Plan, name: string) {
+  if (!p.index && !/^last\b/.test(p.target ?? "")) return false;
+  const description = descriptor(normalize(p.target ?? ""));
+  return !!description && !normalize(name).includes(description);
+}
 
 export function termOf(target = "") {
   return normalize(target)

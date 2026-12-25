@@ -1,5 +1,6 @@
 import type { Cart, Menu, Order } from "@/lib/commerce";
-import { normalize, rupees } from "@/lib/preferences";
+import { canonical, normalize, rupees } from "@/lib/preferences";
+import { mentionedAllergens } from "./search-language";
 import { read } from "@/server/commerce/store";
 import type { Message, Snapshot } from "@/lib/chat";
 import type { ChatTurn, OrderTrackingData } from "@/components/ordering/types";
@@ -17,6 +18,7 @@ import {
   ask,
   askDishes,
   candidates,
+  conflicts,
   resolveChoice,
   termOf,
 } from "./references";
@@ -52,6 +54,24 @@ function assertCart(cart: Cart, m: Menu, state: State) {
       throw new ChatError("constraints_changed");
   }
 }
+// A mutation can append a line while the next read sorts by ID. Preserve the
+// displayed positions only for that revision, using fresh server data.
+export function visibleCart(state: State, cart: Cart): Cart {
+  const order = state.cartOrder;
+  if (!order || state.cartRevision !== cart.revision) return cart;
+  const rank = new Map(order.map((id, i) => [id, i]));
+  if (
+    rank.size !== cart.items.length ||
+    cart.items.some((l) => !rank.has(l.itemId))
+  )
+    return cart;
+  return {
+    ...cart,
+    items: [...cart.items].sort(
+      (a, b) => rank.get(a.itemId)! - rank.get(b.itemId)!,
+    ),
+  };
+}
 export async function snapshot(
   id: string,
   state: State,
@@ -59,6 +79,7 @@ export async function snapshot(
   cart: Cart,
 ): Promise<Snapshot> {
   state.cartRevision = cart.revision;
+  state.cartOrder = cart.items.map((l) => l.itemId);
   state.cartRestaurantId = cart.restaurantId;
   const seen = tools.displayMenu();
   const sameMenu =
@@ -154,6 +175,23 @@ export async function respond(
   }
   state.cartRevision = cart.revision;
   state.cartRestaurantId = cart.restaurantId;
+  // An explicit edit refers to the most recent visible dish choices, not a
+  // hidden earlier ranking. Do not inherit the pending operation or quantity.
+  const choices =
+    !a &&
+    p.index &&
+    !state.clarification?.spending &&
+    ["add", "remove", "update", "substitute"].includes(p.intent)
+      ? state.clarification
+      : undefined;
+  if (
+    choices &&
+    (!choices.options ||
+      !choices.until ||
+      choices.until <= Date.now() ||
+      choices.revision !== cart.revision)
+  )
+    return stop("ambiguous_choice");
   const pick = resolveChoice(state, p, a?.type === "choice" ? a.id : undefined);
   delete state.clarification;
   if (pick?.pending.spending) {
@@ -172,7 +210,7 @@ export async function respond(
         { ...plan, budgetScope: "item" },
       );
     }
-    await discover(tools, state, turn, cart);
+    await discover(tools, state, turn, cart, undefined, plan.kitchen);
     turn.content =
       (state.criteria.maxPricePaise
         ? "I applied the per-dish limit. "
@@ -247,6 +285,36 @@ export async function respond(
         : undefined;
   if (!orderAction && !["explain", "allergens"].includes(p.intent))
     delete state.pending;
+  // Only use customer nouns and trusted restrictions. A dish name can signal
+  // risk, but never proves that an ingredient is absent.
+  if (!a && !pick && ["search", "add", "clarify"].includes(p.intent)) {
+    const subject =
+      p.intent === "clarify"
+        ? normalize(input.message)
+        : (p.query ?? p.target ?? "");
+    const mentions = mentionedAllergens(subject);
+    let conflict = p.allergenGuard;
+    if (!conflict && mentions.length && !p.checkoutGuard && !p.dietGuard) {
+      const { profile } = await read(uid);
+      const restricted = [
+        ...profile.allergens,
+        ...(cart.constraints.allergens ?? []),
+        ...(state.criteria.allergens ?? []),
+      ].map(canonical);
+      conflict = mentions.find((x) => restricted.includes(x));
+    }
+    if (conflict) {
+      state.options = [];
+      delete state.selected;
+      clarify(
+        turn,
+        "I can’t bypass an allergy restriction" +
+          (conflict === "allergy" ? "" : " for " + conflict) +
+          ". Your cart is unchanged. Would you like a different dish that fits your restrictions?",
+      );
+      return cart;
+    }
+  }
   if (!a && p.intent === "clear") {
     const anchor = cart.items[0];
     if (!anchor) return stop("empty_cart");
@@ -335,6 +403,50 @@ export async function respond(
     return cart;
   }
   if (!a && p.intent === "clarify") {
+    if (p.minimumTotal || p.quoteOnly) {
+      const dish = p.index ? state.options[p.index - 1] : undefined;
+      const unit = dish
+        ? dish.name + " was listed at " + rupees(dish.pricePaise) + " each. "
+        : "";
+      clarify(
+        turn,
+        unit +
+          (p.minimumTotal
+            ? "A target total doesn’t change your budget. How many portions of which dish should I add?"
+            : "Your cart and budget are unchanged. Which dish and quantity should I price?"),
+      );
+      return cart;
+    }
+    if (p.askAlternative) {
+      if (cart.restaurantId && p.askAlternative === "browse") {
+        delete state.criteria.q;
+        await discover(
+          tools,
+          state,
+          turn,
+          cart,
+          cart.restaurantId,
+          "different",
+        );
+        if (state.options.length)
+          clarify(
+            turn,
+            "Here are other eligible dishes from the same restaurant. Which one should I add? Your cart is unchanged.",
+          );
+        return cart;
+      }
+      clarify(
+        turn,
+        cart.restaurantId
+          ? "Which other dish from this restaurant would you like? I haven’t changed your cart."
+          : "Which restaurant and dish do you mean? I haven’t changed your cart.",
+      );
+      return cart;
+    }
+    if (p.includeBalance) {
+      clarify(turn, "Please send the other request separately.");
+      return cart;
+    }
     if (p.invalidQuantity) return stop("quantity_limit");
     if (p.checkoutGuard || p.dietGuard) {
       clarify(
@@ -424,7 +536,12 @@ export async function respond(
   }
   if (!a && guardIncrease(cart, state, turn, p)) {
     // Asking about a new price must not discard a simultaneous exclusion.
-    state.criteria = merge(state.criteria, { ...p, budgetINR: undefined });
+    // A rejected raise is not a new discovery.
+    state.criteria = merge(state.criteria, {
+      ...p,
+      budgetINR: undefined,
+      refine: true,
+    });
     state.options = [];
     delete state.selected;
     return cart;
@@ -433,7 +550,7 @@ export async function respond(
     !a && ["search", "restaurants", "constraints"].includes(p.intent);
   if (!a && p.intent === "alternatives") {
     delete state.criteria.q;
-    await discover(tools, state, turn, cart, undefined, false, true);
+    await discover(tools, state, turn, cart, undefined, "elsewhere");
     return cart;
   }
   if (
@@ -485,7 +602,7 @@ export async function respond(
       turn,
       cart,
       a?.type === "menu" ? a.restaurantId : undefined,
-      p.intent === "restaurants",
+      p.intent === "restaurants" ? "restaurants" : p.kitchen,
     );
     if (browsing && p.meal && !cart.items.length && !state.options.length) {
       const places = (location ?? (await read(uid))).places;
@@ -496,6 +613,12 @@ export async function respond(
         );
         return cart;
       }
+    }
+    if (browsing && p.partySize && turn.recommendations?.length) {
+      clarify(
+        turn,
+        `${turn.content} Which dish would you like, and how many portions for ${p.partySize} ${p.partySize === 1 ? "person" : "people"}?`,
+      );
     }
     if (browsing) scopeQuestion(state, turn, p, prior);
     return cart;
@@ -519,7 +642,9 @@ export async function respond(
     };
     turn.content =
       "Review " +
-      ticket.cart.items.map((l) => l.quantity + " × " + l.name).join(", ") +
+      visibleCart(state, ticket.cart)
+        .items.map((l) => l.quantity + " × " + l.name)
+        .join(", ") +
       " for " +
       rupees(ticket.cart.totalPaise) +
       ". Confirm this order within five minutes." +
@@ -537,7 +662,8 @@ export async function respond(
       !p.delta &&
       p.quantity)
   ) {
-    const displayed = pick?.pending.options ?? state.options;
+    const displayed =
+      choices?.options ?? pick?.pending.options ?? state.options;
     const id = a?.type === "add" ? a.itemId : pick?.ref;
     let matches = id
       ? displayed.filter((d) => d.id === id)
@@ -549,6 +675,10 @@ export async function respond(
     if (!id && p.cheapestDisplayed) {
       const lowest = Math.min(...displayed.map((d) => d.pricePaise));
       matches = displayed.filter((d) => d.pricePaise === lowest);
+    }
+    if (!id && p.highestDisplayed) {
+      const best = Math.max(...displayed.map((d) => d.rating ?? -Infinity));
+      matches = displayed.filter((d) => d.rating === best);
     }
     if (id && !matches.length) return stop("not_found");
     const term = termOf(p.target);
@@ -602,28 +732,21 @@ export async function respond(
       else
         clarify(
           turn,
-          cart.items.length
-            ? "I can’t identify that option. Please choose a current dish or ask for fresh options."
-            : "No matching recommendation. Which dish would you like me to find?",
+          p.index
+            ? "I can’t identify that position. Which dish and restaurant do you mean? Please choose a displayed dish."
+            : cart.items.length
+              ? "I can’t identify that option. Please choose a current dish or ask for fresh options."
+              : "No matching recommendation. Which dish would you like me to find?",
         );
       return cart;
     }
     const option = matches[0];
-    if (!id && p.index && p.target) {
-      const qualifier = normalize(p.target)
-        .replace(
-          /\b(first|second|third|fourth|fifth|one|dish|option|item|please)\b/g,
-          " ",
-        )
-        .replace(/\s+/g, " ")
-        .trim();
-      if (qualifier && !normalize(option.name).includes(qualifier)) {
-        clarify(
-          turn,
-          "That position and description don’t match. Which displayed dish should I add?",
-        );
-        return cart;
-      }
+    if (!id && conflicts(p, option.name)) {
+      clarify(
+        turn,
+        "That position and description don’t match. Which displayed dish should I add?",
+      );
+      return cart;
     }
     if (!option.restaurantId) return stop("not_found");
     const m = await tools.call("menu", {
@@ -670,10 +793,27 @@ export async function respond(
       state.options = [card(m, d)];
   } else {
     if (!cart.items.length || !cart.restaurantId) return stop("empty_cart");
+    if (
+      p.keepIndex &&
+      (choices ||
+        cart.items.length !== 2 ||
+        !cart.items[p.keepIndex - 1] ||
+        !cart.items[(p.index ?? 0) - 1])
+    ) {
+      clarify(
+        turn,
+        "I can’t verify both cart positions. Which dish should I remove?",
+      );
+      return cart;
+    }
     const lineId =
       a?.type === "quantity"
         ? a.itemId
-        : (pick?.pending.lineId ?? pick?.pending.replacement ?? pick?.ref);
+        : (choices?.options?.[(p.index ?? 0) - 1]?.id ??
+          pick?.pending.lineId ??
+          pick?.pending.replacement ??
+          pick?.ref);
+    if (choices && !lineId) return stop("ambiguous_choice");
     const m = await tools.call("menu", {
       restaurantId: cart.restaurantId,
       ...rules(c),
@@ -699,7 +839,18 @@ export async function respond(
       return cart;
     }
     const item = matches[0];
-    if (p.previousCount !== undefined && p.previousCount !== item.quantity) {
+    if (!a && !pick && conflicts(p, item.name)) {
+      clarify(
+        turn,
+        "That cart position and description don’t match. Which item do you mean?",
+      );
+      return cart;
+    }
+    if (
+      (p.previousCount !== undefined && p.previousCount !== item.quantity) ||
+      (p.direction === "up" && (p.quantity ?? 0) <= item.quantity) ||
+      (p.direction === "down" && (p.quantity ?? Infinity) >= item.quantity)
+    ) {
       clarify(
         turn,
         "That line currently has " +

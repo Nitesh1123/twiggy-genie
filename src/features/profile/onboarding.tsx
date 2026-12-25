@@ -424,7 +424,7 @@ export function Onboarding({
                       type="button"
                       aria-pressed={selected}
                       onClick={() => change({ city: cityName })}
-                      className={`inline-flex min-h-10 items-center rounded-full border px-3 text-xs font-medium transition-colors sm:min-h-9 ${
+                      className={`inline-flex min-h-11 items-center rounded-full border px-3 text-xs font-medium transition-colors sm:min-h-9 ${
                         selected
                           ? "border-[var(--ma-primary)] bg-[var(--ma-tint)] font-semibold text-[var(--ma-primary-hover)]"
                           : "border-[var(--ma-border)] bg-[var(--ma-paper)] text-[var(--ma-muted)] hover:border-[#D99173] hover:text-[var(--ma-ink)]"
@@ -610,7 +610,7 @@ export function Onboarding({
                         key={amount}
                         type="button"
                         onClick={() => handleBudgetNumericSelect(amount)}
-                        className={`ma-nums inline-flex min-h-10 items-center rounded-full border px-3 text-xs font-semibold transition-colors ${
+                        className={`ma-nums inline-flex min-h-11 items-center rounded-full border px-3 text-xs font-semibold transition-colors sm:min-h-10 ${
                           isActive
                             ? "border-[var(--ma-primary)] bg-[var(--ma-tint)] text-[var(--ma-primary-hover)]"
                             : "border-[var(--ma-border)] bg-[var(--ma-paper)] text-[var(--ma-muted)] hover:border-[#D99173] hover:text-[var(--ma-ink)]"

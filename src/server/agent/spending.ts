@@ -38,8 +38,19 @@ export function guardIncrease(
   turn: ChatTurn,
   p: Plan,
 ) {
-  if (!p.budgetINR || p.budgetScope === "item") return false;
+  if (!p.budgetINR) return false;
   const requested = paise(p.budgetINR);
+  if (p.budgetScope === "item") {
+    const limit = state.criteria.maxPricePaise;
+    if (limit === undefined || requested <= limit) return false;
+    clarify(
+      turn,
+      "I kept your per-dish limit of " +
+        rupees(limit) +
+        ". Would you like options within that limit?",
+    );
+    return true;
+  }
   const active = allowance(cart, state).activeBudgetPaise;
   if (active === undefined || requested <= active) return false;
   const cap = cartLimit(cart);

@@ -1,4 +1,29 @@
 import type { MealPeriod } from "@/components/ordering/types";
+import { allergenOptions, canonical } from "@/lib/preferences";
+// Keep ingredient lists intact but stop before a new clause.
+export function exclusionText(t: string) {
+  return t.replace(
+    /(?:, *| and | or )(?=(?:i|we|my|it|that|which|please)\b)/g,
+    " ; ",
+  );
+}
+export function searchWords(t: string) {
+  return t
+    .replace(/[—–;:]/g, " ")
+    .replace(/\bhalf (?:an? )?hour\b/g, "30 minutes")
+    .replace(
+      /\b(?:won['’]t|will not|shouldn['’]t|should not) take (?:more|longer) than (?=\d+\s*min)/g,
+      "within ",
+    )
+    .replace(/\b(?:mildly|lightly) spiced\b/g, "mild")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+export function mentionedAllergens(t: string) {
+  return (t.match(/\b(?:tree nuts?|ground nuts?|[a-z]+)\b/g) ?? [])
+    .map(canonical)
+    .filter((a) => allergenOptions.includes(a));
+}
 export const mealTerms: Record<MealPeriod, RegExp> = {
   breakfast:
     /\b(idli|dosa|upma|poha|paratha|uttapam|omelette|chai|coffee|puri|pancake|toast)\b/i,
@@ -25,22 +50,57 @@ export function mildRequest(t: string) {
     "mild",
   );
 }
+function cityPhrase(t: string) {
+  return (
+    t.match(
+      /\b(?:in|delivering to|that deliver to|delivery in) ([a-z]+)(?= *(?:$|,|that\b|with\b|under\b|below\b|within\b|without\b|please\b|for (?:lunch|dinner|breakfast)\b))/,
+    ) ?? t.match(/^(?:(?:show|find|suggest|mujhe) )?([a-z]+) mein\b/)
+  );
+}
 export function location(t: string) {
-  return t.match(
-    /\bin ([a-z]+)(?= *(?:$|,|under\b|below\b|within\b|without\b|please\b|for (?:lunch|dinner|breakfast)\b))/,
-  )?.[1];
+  return cityPhrase(t)?.[1];
+}
+// A single exclusion span feeds both safety checks and topic extraction.
+export function exclusionsInHindi(t: string) {
+  return Array.from(
+    t.matchAll(
+      /\bbina ((?:tree nuts?|[a-z]+)(?: (?:aur|and|or) (?:tree nuts?|[a-z]+))*)(?: ([a-z]+))?/g,
+    ),
+    (m) => {
+      const names = m[1].split(/ (?:aur|and|or) /).map(canonical);
+      const adjacent = m[2] && canonical(m[2]);
+      if (adjacent && allergenOptions.includes(adjacent)) {
+        names.push(adjacent);
+        return { names, phrase: m[0] };
+      }
+      return { names, phrase: "bina " + m[1] };
+    },
+  );
 }
 export function topic(t: string) {
-  const city = location(t);
-  return (city ? t.replace("in " + city, " ") : t)
+  const city = cityPhrase(t);
+  if (city) t = t.replace(city[0], " ");
+  for (const { phrase } of exclusionsInHindi(t)) t = t.replace(phrase, " ");
+  return t
+    .replace(
+      /\b(?:that |which )?(?:arrives?|delivers?|delivery|delivered|takes?|gets? here|can arrive)(?= (?:within|in|under|below) \d+\s*min)/g,
+      " ",
+    )
+    .replace(/\b(?:that|which) (?:is|are)\b/g, " ")
+    .replace(/\b(?:tree nuts?|ground nuts?|\w+) (?:free|allergy)\b/g, " ")
+    .replace(
+      /\b(?:morning|evening|afternoon) (?=snacks?|breakfast|lunch|dinner)/g,
+      " ",
+    )
+    .replace(/\b(?:highest rated|best rated|hottest|spiciest)\b/g, " ")
+    .replace(
+      /\b(?:top|highly|highest|best) rated\b|\bthat (?:have|offer|serve)\b|\b(?:raat|aaj|dinner|lunch) ke liye\b/g,
+      " ",
+    )
     .replace(/\bonly (?=breakfast\b|snacks?\b|lunch\b|dinner\b|nashta\b)/g, "")
     .replace(/\b(breakfast|snacks?|lunch|dinner|nashta) only\b/g, "$1")
     .replace(
-      /\bbina (?:tree nuts?|[a-z]+)(?: (?:aur|and|or) (?:tree nuts?|[a-z]+))*(?: wal[aie]\b)?/g,
-      " ",
-    )
-    .replace(
-      /\b(?:under|within|below|up to|budget|in)\s*(?:₹|rs\.?|inr)?\s*\d+(?:\.\d+)?(?:\s*(?:minutes?|mins?|rupees|each|per (?:dish|item)))?\b/g,
+      /\b(?:under|within|below|up to|at most|no more than|maximum|budget|in)\s*(?:₹|rs\.?|inr)?\s*\d+(?:\.\d+)?(?:\s*(?:minutes?|mins?|rupees|each|per (?:dish|item)))?(?: total| altogether)?\b/g,
       " ",
     )
     .replace(/\b\d+(?:\.\d+)?\s*(?:tak|ke andar|rupees)\b/g, " ")

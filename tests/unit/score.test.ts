@@ -59,7 +59,9 @@ it("separates the scorer from network requests and counts incomplete streams", a
     .mockResolvedValueOnce(new Response("{}"));
   vi.stubGlobal("fetch", net);
   const events = await exercise("http://127.0.0.1:3000", testCase);
-  expect(events).toEqual([{ error: "transport" }]);
+  expect(events).toEqual([
+    { error: "invalid_stream", evaluatorFailure: "stream" },
+  ]);
   expect(net).toHaveBeenCalledTimes(2);
   expect(JSON.stringify(net.mock.calls)).not.toContain("max_total");
   expect(JSON.parse(net.mock.calls[0][1].body)).toEqual({

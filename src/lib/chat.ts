@@ -69,9 +69,43 @@ export type Snapshot = {
   order: Order | null;
   tracking: OrderTrackingData | null;
 };
+// Serialized in NDJSON. Never include candidate text, error messages or input keys.
+export type OutputDiagnostic = {
+  stage:
+    | "empty_response"
+    | "envelope_json"
+    | "missing_candidate"
+    | "finish"
+    | "truncated"
+    | "empty_content"
+    | "invalid_parts"
+    | "candidate_json"
+    | "schema"
+    | "semantic"
+    | "processing";
+  finish?:
+    | "STOP"
+    | "MAX_TOKENS"
+    | "SAFETY"
+    | "RECITATION"
+    | "LANGUAGE"
+    | "BLOCKLIST"
+    | "PROHIBITED_CONTENT"
+    | "SPII"
+    | "MALFORMED_FUNCTION_CALL"
+    | "UNEXPECTED_TOOL_CALL"
+    | "OTHER"
+    | "MISSING"
+    | "UNKNOWN";
+  issues?: { path: string; code: string }[];
+  rule?: "delta_with_quantity" | "zero_delta" | "delta_without_update";
+};
 export type Usage = {
+  outputDiagnostic?: OutputDiagnostic;
+  applicationFailure?: "planning" | "commerce" | "persistence" | "stream";
   model: string;
   route?: "rules" | "control" | "assisted" | "fallback" | "provider_error";
+  resolution?: "unchanged" | "overridden" | "automatic_fallback";
   proposedIntent?: string;
   resolvedIntent?: string;
   providerFailure?:

@@ -107,17 +107,24 @@ export function AccountForm({
           </div>
 
           {failed && !dismissed && !message && (
-            <p
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[#F5C2BE] bg-[var(--ma-error-tint)] px-3.5 py-3 text-sm font-medium text-[var(--ma-error)]"
-            >
-              <AlertCircle
-                size={17}
-                aria-hidden="true"
-                className="mt-0.5 shrink-0"
-              />
-              <span>The confirmation link is invalid or expired.</span>
-            </p>
+            <div className="grid gap-2">
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-[#F5C2BE] bg-[var(--ma-error-tint)] px-3.5 py-3 text-sm font-medium text-[var(--ma-error)]"
+              >
+                <AlertCircle
+                  size={17}
+                  aria-hidden="true"
+                  className="mt-0.5 shrink-0"
+                />
+                <span>The confirmation link is invalid or expired.</span>
+              </p>
+              <p className="text-sm leading-relaxed text-[var(--ma-muted)]">
+                A confirmation link works once. If it expired or was already
+                used, sign in with your confirmed account or request a fresh
+                link. Do not share confirmation links.
+              </p>
+            </div>
           )}
 
           {!configured && (

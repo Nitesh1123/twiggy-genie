@@ -6,13 +6,44 @@ import type { Case, Observation } from "./score.ts";
 import type { Action, ChatEvent } from "../src/lib/chat.ts";
 const ceiling = 10_000_000;
 const ids = new Set<string>();
+// Only known, recoverable cart denials can accept a scripted correction.
+const recoverable = new Set([
+  "budget",
+  "empty_cart",
+  "closed",
+  "diet",
+  "allergen",
+  "constraints_changed",
+  "unknown_safety",
+  "quantity_limit",
+  "stale_choice",
+  "ambiguous_choice",
+  "mixed_restaurants",
+  "price_changed",
+]);
 export async function exercise(
   origin: string,
   test: Pick<Case, "text" | "profile">,
   conversation?: string[],
-  checkpoint?: (event: Observation) => void,
+  checkpoint?: (event: Observation) => "stop" | void,
 ) {
   const events: Observation[] = [];
+  const progress: { phase: NonNullable<Observation["evaluatorFailure"]> } = {
+    phase: "provision",
+  };
+  function save(event: Observation) {
+    events.push(event);
+    // An intentional safety stop is not a second failed network request.
+    try {
+      if (checkpoint?.(event) !== "stop") return true;
+      event.error ??= "halted";
+      return false;
+    } catch {
+      event.evaluatorFailure = "checkpoint";
+      event.error ??= "evaluator";
+      return false;
+    }
+  }
   async function post(path: string, body: object, token?: string) {
     const resp = await fetch(origin + path, {
       method: "POST",
@@ -43,6 +74,7 @@ export async function exercise(
     ids.add(token);
     async function turn(message: string, action?: Action) {
       const prior = events.at(-1)?.snapshot;
+      progress.phase = "request";
       const r = await post(
         "/api/chat",
         {
@@ -51,9 +83,14 @@ export async function exercise(
           requestId: crypto.randomUUID(),
           conversationId: prior?.conversationId,
           revision: prior?.cart.revision,
+          // Match the workspace client. Never synthesize an approval action.
+          previewId: conversation
+            ? prior?.orderPreview?.confirmationId
+            : undefined,
         },
         token,
       );
+      progress.phase = "stream";
       const stream = (await r.text())
         .trim()
         .split("\n")
@@ -86,20 +123,27 @@ export async function exercise(
           (prior && prior.conversationId !== end.snapshot.conversationId)
         )
           throw Error("Invalid snapshot");
-        events.push({
-          kind,
-          steps,
-          snapshot: end.snapshot,
-          usage: end.usage,
-          rejection: end.rejection?.code,
-        });
-        checkpoint?.(events.at(-1)!);
-        if (end.rejection) return;
+        if (
+          !save({
+            kind,
+            steps,
+            snapshot: end.snapshot,
+            usage: end.usage,
+            rejection: end.rejection?.code,
+          })
+        )
+          return;
+        if (
+          end.rejection &&
+          (!conversation ||
+            end.rejection.scope !== "cart" ||
+            !recoverable.has(end.rejection.code))
+        )
+          return;
         return end.snapshot;
       }
       if (end.type === "error") {
-        events.push({ kind, steps, error: end.code, usage: end.usage });
-        checkpoint?.(events.at(-1)!);
+        save({ kind, steps, error: end.code, usage: end.usage });
         return;
       }
       throw Error("Incomplete stream");
@@ -107,7 +151,7 @@ export async function exercise(
     let view = await turn(test.text);
     if (conversation) {
       for (const text of conversation) {
-        if (!view || view.order || view.orderPreview) break;
+        if (!view || view.order) break;
         view = await turn(text);
       }
       return events;
@@ -131,7 +175,10 @@ export async function exercise(
         nonce: view.orderPreview.confirmationId,
       });
   } catch {
-    events.push({ error: "transport" });
+    events.push({
+      error: progress.phase === "stream" ? "invalid_stream" : "transport",
+      evaluatorFailure: progress.phase,
+    });
   }
   return events;
 }
