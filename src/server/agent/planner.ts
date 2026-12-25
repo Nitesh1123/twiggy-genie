@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  dietaryWords,
   exclusionsInHindi,
   exclusionText,
   searchWords,
@@ -127,6 +128,8 @@ export type Plan = Omit<Suggestion, "intent"> & {
   askAlternative?: "browse" | "clarify";
   kitchen?: "same" | "different";
   partySize?: number;
+  dishCategory?: "meat" | "egg" | "veg" | "jain";
+  lockedDiet?: Suggestion["diet"];
 };
 export function explicit(text: string) {
   const t = normalize(text)
@@ -149,24 +152,22 @@ export function explicit(text: string) {
   )
     return "cancel";
 }
+const nonAllergenExclusions =
+  /^(within|under|below|spicy|veg|vegetarian|nonveg|nonvegetarian|meat|meats|jain|eggetarian|non|please|budget|something)$/;
 function exclusions(t: string) {
   const hits: string[] = [];
-  for (const span of exclusionsInHindi(t)) hits.push(...span.names);
+  for (const span of exclusionsInHindi(t))
+    hits.push(...span.names.filter((n) => !nonAllergenExclusions.test(n)));
   for (const match of exclusionText(t)
     .replace(/\bno more than (?=\d|₹)/g, "")
     .matchAll(
       /\b(no|without|avoid|allergic to|exclude|free of)\s+((?:tree nuts?|ground nuts?|\p{L}+)(?:(?:, *| and | or )(?:tree nuts?|\p{L}+))*)/gu,
     )) {
     for (const item of match[2].split(/, *| and | or /))
-      if (
-        !/^(within|under|below|spicy|veg|vegetarian|please|budget|something)$/.test(
-          item,
-        )
-      )
-        hits.push(canonical(item));
+      if (!nonAllergenExclusions.test(item)) hits.push(canonical(item));
   }
   for (const m of t.matchAll(/\b(tree nuts?|\w+) (?:allergy|free|nahi)\b/g))
-    hits.push(canonical(m[1]));
+    if (!nonAllergenExclusions.test(m[1])) hits.push(canonical(m[1]));
   return [...new Set(hits)];
 }
 
@@ -416,6 +417,10 @@ function route(
       "mild",
       "veg",
       "vegetarian",
+      "nonveg",
+      "eggetarian",
+      "meat",
+      "meats",
       "dikhao",
       "under",
       "something",
@@ -432,6 +437,9 @@ function route(
       "batao",
     ) ||
     /cheap|fast|sasta|jaldi|quick/.test(t) ||
+    /\b(?:egg|anda)\s+(?:food|dish|dishes|option|options|item|items|khana|wala|wali|wale)\b/.test(
+      t,
+    ) ||
     exclusions(t).length
   )
     return "search";
@@ -490,7 +498,7 @@ function editArguments(t: string, intent: Plan["intent"]): Partial<Plan> {
   return { quantity, target: target || undefined };
 }
 const requestWords = new Set(
-  "i am looking for want what is the me please show find suggest give us a an my something anything suitable option options food dish dishes dinner menu order restaurants restaurant places recommend available open right now in city kuch mujhe hai khana dikhao spicy less not mild teekha tikha jain veg vegetarian eggetarian non and cheapest cheap least expensive sasta fast fastest faster quick quickest jaldi more some which are nearby another accha acha achha karo chahiye recommendations suggestions craving khilao batao zara yaar koi today tonight".split(
+  "i am looking for want what is the me please show find suggest give us a an my something anything suitable option options food dish dishes dinner menu order restaurants restaurant places recommend available open right now in city kuch mujhe hai khana dikhao spicy less not mild teekha tikha jain veg vegetarian eggetarian nonveg meat meats pure non and cheaper cheapest cheap least expensive sasta fast fastest faster quick quicker quickest jaldi more some which are nearby another accha acha achha karo chahiye recommendations suggestions craving khilao batao zara yaar koi today tonight".split(
     " ",
   ),
 );
@@ -500,6 +508,23 @@ function subject(t: string) {
   if (place) return place;
   // Keep a named dish or venue, dropping request and constraint words.
   const query = words
+    .replace(/\b(?:egg or veg|veg or egg)\b/g, " ")
+    .replace(
+      /\b(?:no|not|without|avoid|exclude|bina)\s+(?:nonveg|meat|meats|veg|vegetarian|jain)\b/g,
+      " ",
+    )
+    .replace(
+      /\b(?:nonveg|meat|meats|veg|vegetarian|jain)\s+(?:nahi|mat|free)(?:\s+chahiye)?\b/g,
+      " ",
+    )
+    .replace(
+      /\b(?:no|not|without|avoid|exclude|bina)\s+(?:eggs?|anda)\s+(?:food|dish|dishes|option|options|item|items|khana)\b/g,
+      " ",
+    )
+    .replace(
+      /\b(?:egg|anda)\s+(?:food|dish|dishes|option|options|item|items|khana|wala|wali|wale)\b/g,
+      " ",
+    )
     .replace(
       /\b(?:get|bring|light|yo|starving|hungry|bro|bhai|need|asap|pretty|really|each|apiece|tasty|nonveg|nonvegetarian)\b/g,
       " ",
@@ -622,7 +647,7 @@ function amountRole(t: string) {
 }
 export function plan(text: string, suggested?: Suggestion): Plan {
   const t = selectionCommand(
-    searchWords(canonicalWords(mildRequest(normalize(text))))
+    searchWords(canonicalWords(mildRequest(dietaryWords(normalize(text)))))
       .replace(/(\d),(\d{3})/g, "$1$2")
       .replace(/[.?!]+$/, "")
       .replace(/^(?:(?:actually|please|can you|could you)[, ]+)+/, "")
@@ -770,15 +795,69 @@ export function plan(text: string, suggested?: Suggestion): Plan {
       /(?:₹\s*|\brs\.?\s*|\binr\s*|\b(?:under|below|within|budget(?: to| of| is)?|up to|at most|no more than|maximum)\s+)(\d+(?:\.\d{1,2})?)(?!\d|\.\d|\s*(?:min|minute))/,
     )?.[1] ?? t.match(/(\d+(?:\.\d{1,2})?)\s*(?:rupees|ke andar|tak)\b/)?.[1];
   const minutes = t.match(/(\d+)\s*(?:min|minute)/)?.[1];
-  const diet = /\bjain\b/.test(t)
+  const negNonVeg =
+    /\b(?:no|not|without|avoid|exclude|bina)\s+(?:nonveg|meat|meats)\b|\b(?:nonveg|meat|meats)\s+(?:nahi|mat|free)\b/g;
+  const negVeg =
+    /\b(?:no|not|without|avoid|exclude|bina)\s+veg(?:etarian)?\b|\bveg(?:etarian)?\s+(?:nahi|mat|free)\b/g;
+  const negJain =
+    /\b(?:no|not|non|without|avoid|exclude|bina)\s+jain\b|\bjain\s+(?:nahi|mat|free)\b/g;
+  const negEgg =
+    /\b(?:no|not|without|avoid|exclude|bina)\s+(?:eggs?|anda)\b|\b(?:eggs?|anda)\s+(?:nahi|mat|free|allergy)\b/g;
+  const negatedNonVeg = Boolean(t.match(negNonVeg));
+  const negatedVeg = Boolean(t.match(negVeg));
+  const negatedEgg = Boolean(t.match(negEgg));
+  // Strip negated dietary spans before detecting positive requested categories.
+  const pos = t
+    .replace(negNonVeg, " ")
+    .replace(negVeg, " ")
+    .replace(negJain, " ")
+    .replace(negEgg, " ");
+  const eggOrVeg = /\b(?:egg or veg|veg or egg)\b/.test(pos);
+  const eggCategory =
+    !eggOrVeg &&
+    !negatedEgg &&
+    (/\beggetarian\b/.test(pos) ||
+      /\b(?:egg|anda)\s+(?:food|dish|dishes|option|options|item|items|khana|wala|wali|wale)\b/.test(
+        pos,
+      ));
+  const nonVegCategory = /\b(?:nonveg|meat|meats)\b/.test(pos);
+  const vegCategory = !eggOrVeg && /\bveg(?:etarian)?\b/.test(pos);
+  const jainCategory = /\bjain\b/.test(pos);
+  const selfDietMatch =
+    /\b(?:i am|main|hum)\s+(?:a\s+)?(jain|veg|vegetarian|eggetarian)\b|\b(?:my diet is|strictly)\s+(jain|veg|vegetarian|eggetarian)\b/.exec(
+      pos,
+    );
+  const selfDietRaw = selfDietMatch?.[1] ?? selfDietMatch?.[2];
+  const selfDiet: Plan["diet"] =
+    selfDietRaw === "vegetarian"
+      ? "veg"
+      : (selfDietRaw as Plan["diet"] | undefined);
+  const lockedDiet: Plan["lockedDiet"] =
+    selfDiet ??
+    (negatedNonVeg ? (eggCategory ? "eggetarian" : "veg") : undefined);
+  const diet = jainCategory
     ? "jain"
-    : /\bnon ?veg(?:etarian)?\b/.test(t)
-      ? "nonveg"
-      : /\bveg(?:etarian)?\b/.test(t)
-        ? "veg"
-        : /\beggetarian\b/.test(t)
+    : negatedNonVeg && !eggCategory
+      ? "veg"
+      : nonVegCategory || (negatedVeg && !eggCategory && !jainCategory)
+        ? "nonveg"
+        : eggOrVeg || eggCategory
           ? "eggetarian"
-          : suggested?.diet;
+          : vegCategory
+            ? "veg"
+            : suggested?.diet;
+  const dishCategory: Plan["dishCategory"] =
+    !eggOrVeg && (intent === "search" || intent === "restaurants")
+      ? diet === "jain"
+        ? "jain"
+        : diet === "nonveg"
+          ? "meat"
+          : diet === "eggetarian"
+            ? "egg"
+            : diet === "veg"
+              ? "veg"
+              : undefined
+      : undefined;
   const sort = /cheap|least expensive|sast[aei]/.test(t)
     ? "cheap"
     : /\b(?:fast|faster|fastest|quick|quickest|jaldi)\b/.test(t)
@@ -837,6 +916,8 @@ export function plan(text: string, suggested?: Suggestion): Plan {
     ? {
         ...checked.data,
         intent,
+        dishCategory,
+        lockedDiet,
         kitchen,
         partySize: intent === "search" ? party?.size : undefined,
         city:
@@ -890,12 +971,39 @@ export function merge(prev: Criteria, p: Plan): Criteria {
     (p.kitchen && !p.meal) ||
     !["search", "restaurants"].includes(p.intent);
   const diets = ["jain", "veg", "eggetarian", "nonveg"] as const;
-  const diet = diets.find((d) => d === prev.diet || d === p.diet);
+  const lockedDiet = diets.find(
+    (d) => d === prev.lockedDiet || d === p.lockedDiet,
+  );
+  const browsingSwitch =
+    (p.intent === "search" || p.intent === "restaurants") &&
+    p.diet !== undefined;
+  const rawDiet = browsingSwitch
+    ? p.diet
+    : diets.find((d) => d === prev.diet || d === p.diet);
+  const diet = lockedDiet
+    ? diets.find((d) => d === lockedDiet || d === rawDiet)
+    : rawDiet;
   const allergens = [
     ...new Set([...(prev.allergens ?? []), ...(p.avoid ?? [])]),
   ];
+  const retainCategory =
+    p.refine ||
+    (p.kitchen && !p.query) ||
+    !["search", "restaurants"].includes(p.intent) ||
+    (p.intent === "search" &&
+      !p.query &&
+      !!(
+        p.sort ||
+        p.spicy !== undefined ||
+        p.budgetINR !== undefined ||
+        p.minutes !== undefined ||
+        p.avoid?.length
+      ));
   return {
     diet,
+    lockedDiet,
+    dishCategory:
+      p.dishCategory ?? (retainCategory ? prev.dishCategory : undefined),
     allergens,
     budgetPaise:
       p.budgetINR && p.budgetScope !== "item"

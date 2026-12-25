@@ -7,6 +7,34 @@ export function exclusionText(t: string) {
     " ; ",
   );
 }
+export function dietaryWords(t: string) {
+  return t
+    .replace(
+      /(^|[\s,.;!?])(?:मांसाहारी|नॉन ?वेज(?:िटेरियन)?|नॉनवेज|मीट|mansahari|maansahari|non ?vegetarian|non ?veg|nonvegetarian)(?=$|[\s,.;!?])/giu,
+      "$1nonveg",
+    )
+    .replace(
+      /(^|[\s,.;!?])(?:शाकाहारी|वेजिटेरियन|वेज|shakahari|shaakahari)(?=$|[\s,.;!?])/giu,
+      "$1veg",
+    )
+    .replace(/(^|[\s,.;!?])जैन(?=$|[\s,.;!?])/gu, "$1jain")
+    .replace(
+      /(^|[\s,.;!?])(?:एगिटेरियन|eggitarian)(?=$|[\s,.;!?])/giu,
+      "$1eggetarian",
+    )
+    .replace(/(^|[\s,.;!?])(?:अंडे|अंडा)(?=$|[\s,.;!?])/gu, "$1egg")
+    .replace(/(^|[\s,.;!?])खाना(?=$|[\s,.;!?])/gu, "$1khana")
+    .replace(/(^|[\s,.;!?])भोजन(?=$|[\s,.;!?])/gu, "$1food")
+    .replace(/(^|[\s,.;!?])व्यंजन(?=$|[\s,.;!?])/gu, "$1dish")
+    .replace(/(^|[\s,.;!?])(?:दिखाइए|दिखाओ)(?=$|[\s,.;!?])/gu, "$1dikhao")
+    .replace(/(^|[\s,.;!?])ऑर्डर(?=$|[\s,.;!?])/gu, "$1order")
+    .replace(/(^|[\s,.;!?])करो(?=$|[\s,.;!?])/gu, "$1karo")
+    .replace(/(^|[\s,.;!?])चाहिए(?=$|[\s,.;!?])/gu, "$1chahiye")
+    .replace(/(^|[\s,.;!?])मुझे(?=$|[\s,.;!?])/gu, "$1mujhe")
+    .replace(/(^|[\s,.;!?])कुछ(?=$|[\s,.;!?])/gu, "$1kuch")
+    .replace(/(^|[\s,.;!?])नहीं(?=$|[\s,.;!?])/gu, "$1nahi")
+    .replace(/(^|[\s,.;!?])बिना(?=$|[\s,.;!?])/gu, "$1bina");
+}
 export function searchWords(t: string) {
   return t
     .replace(/[—–;:]/g, " ")

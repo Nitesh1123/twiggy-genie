@@ -20,6 +20,23 @@ export function matchesTime(d: Menu["items"][number], c: Criteria) {
         (c.spicy ? d.spiceLevel >= 4 : d.spiceLevel <= 2)))
   );
 }
+// Separate explicit requested dish category from profile dietary eligibility.
+function matchesCategory(
+  d: Menu["items"][number],
+  category: Criteria["dishCategory"],
+) {
+  if (!category) return true;
+  if (category === "meat") return d.kind === "meat";
+  if (category === "egg") return d.kind === "egg";
+  if (category === "veg") return d.kind === "veg";
+  return d.kind === "veg" && d.jain === true;
+}
+const categoryLabel: Record<NonNullable<Criteria["dishCategory"]>, string> = {
+  meat: "non-vegetarian dish",
+  egg: "egg dish",
+  veg: "vegetarian dish",
+  jain: "Jain dish",
+};
 export function card(m: Menu, d: Menu["items"][number]): DishRecommendation {
   const r = m.restaurant;
   return {
@@ -136,6 +153,7 @@ export async function discover(
       .filter(
         (d) =>
           d.eligible &&
+          matchesCategory(d, c.dishCategory) &&
           (mode !== "different" ||
             !cart.items.some((item) => item.itemId === d.itemId)) &&
           (!c.strictMeal || !c.meal || mealTerms[c.meal].test(d.name)) &&
@@ -206,7 +224,9 @@ export async function discover(
       turn,
       (c.q === "dessert"
         ? "I couldn’t find an open, eligible dessert"
-        : "I couldn’t find an open, eligible match") +
+        : c.dishCategory
+          ? `I couldn’t find an open, eligible ${categoryLabel[c.dishCategory]}`
+          : "I couldn’t find an open, eligible match") +
         (c.spicy === true ? " with spice level 4 or 5" : "") +
         (cart.items.length ? " at your cart’s restaurant" : "") +
         (c.allergens?.length

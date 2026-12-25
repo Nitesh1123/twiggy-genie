@@ -516,6 +516,7 @@ export async function respond(
   if (a?.type === "starter") {
     state.criteria = merge(state.criteria, { intent: "search" });
     state.criteria.sort = a.sort === "cheap" ? "cheap" : undefined;
+    delete state.criteria.dishCategory;
     await discover(tools, state, turn, cart);
     return cart;
   }

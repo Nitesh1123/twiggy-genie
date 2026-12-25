@@ -9,6 +9,8 @@ import type { ChatTurn, DishRecommendation } from "@/components/ordering/types";
 import type { Message, MemoryAction } from "@/lib/chat";
 
 export type Criteria = Cart["constraints"] & {
+  lockedDiet?: Cart["constraints"]["diet"];
+  dishCategory?: "meat" | "egg" | "veg" | "jain";
   meal?: import("@/components/ordering/types").MealPeriod;
   strictMeal?: boolean;
   maxPricePaise?: number;

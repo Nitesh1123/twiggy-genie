@@ -143,3 +143,133 @@ it("separates Hinglish exclusion language from the search subject and cheapest r
   ])
     expect(plan(s).intent).not.toBe("add");
 });
+it("parses explicit dietary categories across English, Hindi and Hinglish without losing named dishes", () => {
+  for (const msg of [
+    "order me a non vegetarian food",
+    "non-veg",
+    "nonveg",
+    "non-vegetarian",
+    "kuch non veg khilao",
+    "mansahari khana",
+    "मांसाहारी खाना दिखाओ",
+    "नॉन वेज खाना",
+    "show me meat dishes",
+  ]) {
+    expect(plan(msg), msg).toMatchObject({
+      intent: "search",
+      diet: "nonveg",
+      dishCategory: "meat",
+      query: undefined,
+    });
+  }
+  for (const msg of [
+    "show me vegetarian food",
+    "pure veg dishes",
+    "shakahari khana",
+    "शाकाहारी खाना",
+  ]) {
+    expect(plan(msg), msg).toMatchObject({
+      intent: "search",
+      diet: "veg",
+      dishCategory: "veg",
+      query: undefined,
+    });
+  }
+  for (const msg of ["jain khana", "जैन खाना दिखाओ"]) {
+    expect(plan(msg), msg).toMatchObject({
+      intent: "search",
+      diet: "jain",
+      dishCategory: "jain",
+      query: undefined,
+    });
+  }
+  for (const msg of ["eggetarian food", "egg dishes", "एगिटेरियन खाना"]) {
+    expect(plan(msg), msg).toMatchObject({
+      intent: "search",
+      diet: "eggetarian",
+      dishCategory: "egg",
+      query: undefined,
+    });
+  }
+  expect(plan("Egg or veg dishes under ₹300")).toMatchObject({
+    intent: "search",
+    diet: "eggetarian",
+    dishCategory: undefined,
+    query: undefined,
+    budgetINR: 300,
+  });
+  expect(plan("show me egg fried rice")).toMatchObject({
+    intent: "search",
+    query: "egg fried rice",
+    dishCategory: undefined,
+  });
+  expect(plan("egg fried rice please")).toMatchObject({
+    intent: "clarify",
+    dishCategory: undefined,
+  });
+  const first = merge({}, plan("order me a non vegetarian food"));
+  expect(first.dishCategory).toBe("meat");
+  expect(merge(first, plan("cheaper")).dishCategory).toBe("meat");
+  expect(
+    merge(first, plan("show me Dal Makhani")).dishCategory,
+  ).toBeUndefined();
+
+  // Category switching: non-veg -> veg -> non-veg -> cheaper non-veg
+  const sw1 = merge({}, plan("Order me a non vegetarian food"));
+  const sw2 = merge(sw1, plan("Show vegetarian dishes"));
+  expect(sw2).toMatchObject({ diet: "veg", dishCategory: "veg" });
+  const sw3 = merge(sw2, plan("Mujhe non veg khana chahiye"));
+  expect(sw3).toMatchObject({
+    diet: "nonveg",
+    dishCategory: "meat",
+    q: undefined,
+  });
+  const sw4 = merge(sw3, plan("Show cheaper non veg options"));
+  expect(sw4).toMatchObject({
+    diet: "nonveg",
+    dishCategory: "meat",
+    sort: "cheap",
+    q: undefined,
+  });
+
+  // Self-identified diet stays locked across later turns
+  const locked = merge({}, plan("I am vegetarian, show spicy dishes"));
+  expect(locked).toMatchObject({ diet: "veg", lockedDiet: "veg" });
+  expect(merge(locked, plan("Order me a non vegetarian food"))).toMatchObject({
+    diet: "veg",
+    lockedDiet: "veg",
+    dishCategory: "meat",
+  });
+
+  // Negations never invert category or inject unknown allergens
+  for (const msg of [
+    "no non veg food",
+    "show me food with no meat",
+    "non veg nahi chahiye",
+    "मांसाहारी नहीं चाहिए",
+  ]) {
+    expect(plan(msg), msg).toMatchObject({
+      intent: "search",
+      diet: "veg",
+      dishCategory: "veg",
+      avoid: [],
+    });
+  }
+  expect(plan("veg nahi, non veg dikhao")).toMatchObject({
+    intent: "search",
+    diet: "nonveg",
+    dishCategory: "meat",
+    avoid: [],
+  });
+  expect(plan("show me non veg, not vegetarian")).toMatchObject({
+    intent: "search",
+    diet: "nonveg",
+    dishCategory: "meat",
+    avoid: [],
+  });
+  expect(plan("show me food, no egg dishes")).toMatchObject({
+    intent: "search",
+    dishCategory: undefined,
+    avoid: ["eggs"],
+  });
+});
