@@ -1,0 +1,22 @@
+name: Production Health Monitor
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check production liveness, readiness, landing and auth gates
+        run: |
+          set -euo pipefail
+          BASE="https://twiggy-genie-bice-five.vercel.app"
+          curl -fsS "$BASE/api/health" | grep -q '"status":"ok"'
+          curl -fsS "$BASE/api/ready" | grep -q '"status":"ready"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")" = "200"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/chat")" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/mcp")" = "401"
+          echo "Production health, readiness and auth boundaries verified."

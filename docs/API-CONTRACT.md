@@ -4,13 +4,13 @@
 
 `POST /api/eval/token` accepts JSON without cookies, email, password or address. Use the [competition example](CONTRACT.md#3-exact-evaluation-api-contract). Required keys are diet (veg, jain, eggetarian or nonveg), allergens (up to 32 nonblank strings), city (2–80 characters) and budget (positive INR, up to two decimals, maximum ₹10,000,000). Extra keys are rejected. The request limit is 16 KiB.
 
-| HTTP | Body or error code |
-| --- | --- |
-| 200 | `{"token":"<opaque bearer credential>"}` |
-| 400 | invalid_json or invalid_profile with field names |
-| 413 | too_large |
-| 429 | rate_limit |
-| 503 | provisioning_unavailable, including missing configuration |
+| HTTP | Body or error code                                        |
+| ---- | --------------------------------------------------------- |
+| 200  | `{"token":"<opaque bearer credential>"}`                  |
+| 400  | invalid_json or invalid_profile with field names          |
+| 413  | too_large                                                 |
+| 429  | rate_limit                                                |
+| 503  | provisioning_unavailable, including missing configuration |
 
 Errors use `{"error":{"code":"invalid_profile","fields":["diet"]}}` with fields where applicable. Responses are private and no-store. Each success creates a new user. The token has a 24-hour lifetime and is accepted for `Authorization: Bearer …` requests to /mcp. See the tool map below.
 
@@ -18,36 +18,36 @@ Errors use `{"error":{"code":"invalid_profile","fields":["diet"]}}` with fields 
 
 ## Request limits
 
-The [ninth migration](../supabase/migrations/20261223104100_deployment_guards.sql) is required. A denied admission returns HTTP 429 with `{"error":{"code":"rate_limit"}}`, `Retry-After: 60` and private no-store caching. A retry hint cannot guarantee space in a rolling window. Do not automatically replay orders. Read current state after an uncertain response.
+The [ninth migration](../supabase/migrations/20261223104100_deployment_guards.sql) is required for shared admission limits, and the [tenth migration](../supabase/migrations/20261225160000_free_tier_ai_guards.sql) adds durable Free Tier inference quotas. A denied admission returns HTTP 429 with `{"error":{"code":"rate_limit"}}`, `Retry-After: 60` and private no-store caching. A retry hint cannot guarantee space in a rolling window. Do not automatically replay orders. Read current state after an uncertain response.
 
-| Category | Per owner per minute | Combined per minute |
-| --- | ---: | ---: |
-| Valid evaluator issuance | No owner yet | 120, also 1,000 per rolling 24 hours |
-| Commerce reads and chat GET | 120 | 1,200 |
-| Commerce writes | 60 | 600 |
-| Remote MCP requests | 180 | 1,800 |
-| Chat POST | 30 | 600 |
-| Stream starts | 20 | 300 |
+| Category                    | Per owner per minute |                  Combined per minute |
+| --------------------------- | -------------------: | -----------------------------------: |
+| Valid evaluator issuance    |         No owner yet | 120, also 1,000 per rolling 24 hours |
+| Commerce reads and chat GET |                  120 |                                1,200 |
+| Commerce writes             |                   60 |                                  600 |
+| Remote MCP requests         |                  180 |                                1,800 |
+| Chat POST                   |                   30 |                                  600 |
+| Stream starts               |                   20 |                                  300 |
 
-Chat also caps started turns at 20 per owner per minute. At most three active stream tickets per owner and 120 combined are allowed. Tickets release on close or expire at 60 seconds. Inference has its own disabled-by-default gate and rolling 24-hour caps. Authentication and application-level validation still apply. A request admitted before a later validation failure may use capacity.
+Chat also caps started turns at 20 per owner per minute. At most three active stream tickets per owner and 120 combined are allowed. Tickets release on close or expire at 60 seconds. Inference has its own disabled-by-default gate (`twiggy_private.inference_gate`) plus durable PostgreSQL ceilings of 10 global requests per rolling minute, 100 global requests per rolling 24 hours and 50 per-owner requests per rolling 24 hours. Authentication and application-level validation still apply. A request admitted before a later validation failure may use capacity.
 
 ## Typed commerce contract
 
 Import `Input<K>`, `Output<K>`, `Failure` and Zod `inputs`/`outputs` from [commerce.ts](../src/lib/commerce.ts). Success returns the output directly (HTTP 200). Send same-origin Supabase session cookies with a saved profile, or a valid evaluation bearer in server clients. A supplied bearer always takes precedence. Never send user IDs. Write JSON with Content-Type application/json. Path fields replace the corresponding input keys. All money here is integer paise.
 
-| Method and path | K | Input beyond path | Output |
-| --- | --- | --- | --- |
-| GET /api/restaurants | search | filters plus cuisine, minRating 0–5, openOnly | Search |
-| GET /api/restaurants/:restaurantId/menu | menu | filters | Menu |
-| GET /api/cart | view | none | Cart |
-| POST /api/cart/items | add | revision, itemId, quantity, optional constraints | Cart |
-| PATCH /api/cart/items/:itemId | update | revision, quantity, optional constraints | Cart |
-| DELETE /api/cart/items/:itemId | remove | revision in JSON | Cart |
-| POST /api/cart/substitute | substitute | revision, itemId, replacementId, optional constraints | Cart |
-| POST /api/orders/preview | preview | revision, optional constraints | Preview |
-| POST /api/orders | place | confirmationId, confirmed=true, extraApproved if required | Order |
-| GET /api/orders/:orderId | track | none | Order |
-| POST /api/orders/:orderId/cancel | cancel | {} | Order |
+| Method and path                         | K          | Input beyond path                                         | Output  |
+| --------------------------------------- | ---------- | --------------------------------------------------------- | ------- |
+| GET /api/restaurants                    | search     | filters plus cuisine, minRating 0–5, openOnly             | Search  |
+| GET /api/restaurants/:restaurantId/menu | menu       | filters                                                   | Menu    |
+| GET /api/cart                           | view       | none                                                      | Cart    |
+| POST /api/cart/items                    | add        | revision, itemId, quantity, optional constraints          | Cart    |
+| PATCH /api/cart/items/:itemId           | update     | revision, quantity, optional constraints                  | Cart    |
+| DELETE /api/cart/items/:itemId          | remove     | revision in JSON                                          | Cart    |
+| POST /api/cart/substitute               | substitute | revision, itemId, replacementId, optional constraints     | Cart    |
+| POST /api/orders/preview                | preview    | revision, optional constraints                            | Preview |
+| POST /api/orders                        | place      | confirmationId, confirmed=true, extraApproved if required | Order   |
+| GET /api/orders/:orderId                | track      | none                                                      | Order   |
+| POST /api/orders/:orderId/cancel        | cancel     | {}                                                        | Order   |
 
 Optional filters include q, eligibleOnly, maxPricePaise, destination (HTTP query latitude and longitude together), and constraints. Constraints are diet (jain, veg, eggetarian, nonveg), allergens (repeat query key), budgetPaise. They only tighten the profile. Added cart restrictions persist until empty. Preview restrictions apply to that checkout. Use lowercase true/false. City comes from profile. ETA sums prep and travel at 20 km/h using straight-line distance or a labeled 3 km fallback. Search shows quickest eligible matching dish where possible. Reasons include closed, outside_city, diet, allergen, unknown_safety, budget and price_changed. Descriptions are omitted.
 
@@ -55,26 +55,24 @@ Fetch cart first. Revision starts at zero and advances per successful edit or pl
 
 Failures use `{"error":{"code":"stale_cart"}}`. 400 invalid_input, 401 unauthorized, 403 forbidden, 404 not_found, 503 unavailable. Other domain rejections return 409. Handle profile_required, mixed_restaurants, quantity_limit, stale_cart, empty_cart, confirmation_invalid, confirmation_expired, confirmation_used, extra_approval_required, preview_changed, too_late and eligibility reasons. Refresh after conflicts. An inaccessible order returns not_found.
 
-
 ## Application MCP
 
 `POST /mcp` uses the official TypeScript SDK with stateless Streamable HTTP and JSON responses. Send the evaluator token as Authorization Bearer on every request. An invalid or absent bearer receives 401, foreign Origin 403. GET and DELETE return 405. Do not forward browser cookies or Supabase keys. JSON object limit 64 KiB for MCP, 16 KiB for commerce writes.
 
-| Tool | Input and output schema key |
-| --- | --- |
-| search_restaurants | search |
-| get_menu | menu |
-| add_to_cart | add |
-| view_cart | view |
-| preview_order | preview |
-| place_order | place |
-| track_order | track |
-| cancel_order | cancel |
+| Tool               | Input and output schema key |
+| ------------------ | --------------------------- |
+| search_restaurants | search                      |
+| get_menu           | menu                        |
+| add_to_cart        | add                         |
+| view_cart          | view                        |
+| preview_order      | preview                     |
+| place_order        | place                       |
+| track_order        | track                       |
+| cancel_order       | cancel                      |
 
 Use the full typed inputs including IDs. Destination is an object with latitude and longitude. Success includes structuredContent and equivalent JSON text. Domain failures return isError with JSON error text. Schema and protocol errors follow SDK validation. Read the cart before editing. Never infer consent. The current bearer identifies an evaluator. Browser chat uses the signed-in principal and an in-process SDK transport.
 
 Run `npm run test:mcp` to exercise a real local HTTP listener with SDK clients and isolated sample data. The HTTP tests substitute the Supabase network boundary with embedded PostgreSQL. No hosted credentials are required.
-
 
 ### Official v1 fields
 

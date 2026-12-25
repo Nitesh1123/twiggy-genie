@@ -18,6 +18,8 @@ const keys = [
   "SUPABASE_SECRET_KEY",
   "GEMINI_API_KEY",
   "GEMINI_API_KEY_2",
+  "GROK_API_KEY",
+  "GROQ_API_KEY",
 ];
 const values = keys.map((k) => process.env[k]).filter((v) => v && v.length > 8);
 const { browserAuth, privileged } = settings(process.env);
@@ -27,6 +29,8 @@ const checks = [
   !!privileged,
   /^[!-~]{24,}$/.test(process.env.GEMINI_API_KEY ?? ""),
   /^[!-~]{24,}$/.test(process.env.GEMINI_API_KEY_2 ?? ""),
+  /^[!-~]{24,}$/.test(process.env.GROK_API_KEY ?? ""),
+  /^[!-~]{24,}$/.test(process.env.GROQ_API_KEY ?? ""),
 ];
 for (const [i, key] of keys.entries())
   console.log(
@@ -41,7 +45,7 @@ function containsKey(path) {
   const body = readFileSync(path);
   return (
     values.some((v) => body.includes(v)) ||
-    /(?:sb_secret_[\w-]{20,}|AIza[\w-]{35}|AQ\.[\w.-]{30,})/.test(
+    /(?:sb_secret_[\w-]{20,}|AIza[\w-]{35}|AQ\.[\w.-]{30,}|xai-[\w-]{20,}|gsk_[\w-]{20,})/.test(
       body.toString(),
     )
   );

@@ -66,9 +66,15 @@ export async function runTurn(
         .replace(/[?.!]+$/, "")
         .split(/\s+/)
         .every((w) => previewWords.has(w));
+    const redacted = redact(input.message);
+    // Do not send pure-PII messages to unpaid inference or consume quota.
+    const hasSafeText =
+      redacted.replace(/\[private\]/g, "").replace(/[\s,.;:!?-]+/g, "").length >
+      0;
     const enabled =
       process.env.TWIGGY_AI_ENABLED === "true" &&
       !control &&
+      hasSafeText &&
       !(state.clarification?.memory && local.directSelection) &&
       ![
         "cart",
@@ -87,7 +93,7 @@ export async function runTurn(
       !plainPreview;
     if (enabled) {
       const budget = process.env.TWIGGY_AI_DAILY_CALLS ?? "";
-      if (!/^[1-9]\d{0,2}$/.test(budget) || Number(budget) > 500)
+      if (!/^[1-9]\d{0,2}$/.test(budget) || Number(budget) > 100)
         throw new ChatError("rate_limit");
       await session(uid, "meter", input, {
         limit: Number(budget),
@@ -212,7 +218,7 @@ export async function runTurn(
       turn.clarificationOptions || turn.clarificationChoices
     );
     state.turns.push(
-      { role: "user", content: redact(input.message), id: input.requestId },
+      { role: "user", content: redacted, id: input.requestId },
       turn,
     );
     state.turns = state.turns.slice(-24);

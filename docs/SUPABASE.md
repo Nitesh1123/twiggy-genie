@@ -5,7 +5,7 @@ Use a dedicated project for development and a separate project for evaluation. N
 ## Fresh project
 
 1. Create an empty authorized Supabase project. Enable the Data API and automatic RLS. Keep automatic Data API grants to new tables off. Use a new checkout with no existing project link or development settings. Confirm the organization, region and reference independently and check for existing tables, Auth users and migration history. If anything already exists, follow the reconciliation procedure below.
-2. Review the [SQL files](../supabase/migrations/) in the following order. A new project needs all nine. Use an authenticated Supabase CLI with a verified project target and preview the pending set before applying. The commands below use CLI 3.7.0 syntax. Use the official interactive login and secure credential prompts. Never pass database passwords in commands.
+2. Review the [SQL files](../supabase/migrations/) in the following order. A new project needs all ten. Use an authenticated Supabase CLI with a verified project target and preview the pending set before applying. The commands below use CLI 3.7.0 syntax. Use the official interactive login and secure credential prompts. Never pass database passwords in commands.
 
 ```sh
 npx --yes supabase@3.7.0 login
@@ -16,19 +16,20 @@ npx --yes supabase@3.7.0 db push --remote --dry-run
 
 3. Stop if any command fails or the plan differs. Only for a confirmed fresh project with approval to write, run `npx --yes supabase@3.7.0 db push --remote`. Recheck the ledger after applying. Review the [migration workflow](https://supabase.com/docs/guides/deployment/database-migrations) if using a different CLI version.
 
-| Local version | Migration | Effect |
-| --- | --- | --- |
-| 20261221082540 | foundation | 12 tables, signup trigger, RLS, grants and evaluation RPC |
-| 20261221082544 | catalog_import | Transactional service-only upserts |
-| 20261221082549 | day_one_ownership | Timestamps, explicit grants, preview protection and missing Auth identity backfill |
-| 20261221170725 | official_catalog | Availability, price band, spice, dish rating, normalized city index and service-only import |
-| 20261221170732 | commerce_read | Snapshot, hours and cart/checkout fields |
-| 20261221170737 | cart | Version locking and atomic cart mutations |
-| 20261221170741 | checkout | Confirmation, placement, cancellation and tracking |
-| 20261221174356 | agent_sessions | Private threads, requests, turn leases and inference metering |
-| 20261223104100 | deployment_guards | Admission limits, stream tickets, inference gate, evaluator retirement and guarded catalog import |
+| Local version  | Migration           | Effect                                                                                            |
+| -------------- | ------------------- | ------------------------------------------------------------------------------------------------- |
+| 20261221082540 | foundation          | 12 tables, signup trigger, RLS, grants and evaluation RPC                                         |
+| 20261221082544 | catalog_import      | Transactional service-only upserts                                                                |
+| 20261221082549 | day_one_ownership   | Timestamps, explicit grants, preview protection and missing Auth identity backfill                |
+| 20261221170725 | official_catalog    | Availability, price band, spice, dish rating, normalized city index and service-only import       |
+| 20261221170732 | commerce_read       | Snapshot, hours and cart/checkout fields                                                          |
+| 20261221170737 | cart                | Version locking and atomic cart mutations                                                         |
+| 20261221170741 | checkout            | Confirmation, placement, cancellation and tracking                                                |
+| 20261221174356 | agent_sessions      | Private threads, requests, turn leases and inference metering                                     |
+| 20261223104100 | deployment_guards   | Admission limits, stream tickets, inference gate, evaluator retirement and guarded catalog import |
+| 20261225160000 | free_tier_ai_guards | Durable global 10 RPM, global 100/24h clamp and per-user 50/24h inference quotas                  |
 
-Check all 12 public and four private tables for RLS. Review grants and policies, including service-only RPCs, browser-role denials and the private operator routines. Confirm the inference gate is disabled. Check the managed RLS helper separately. The guarded routes and importer require the ninth migration. A database with eight migrations is incompatible with these routes.
+Check all 12 public and four private tables for RLS. Review grants and policies, including service-only RPCs, browser-role denials and the private operator routines. Confirm the inference gate is disabled. Check the managed RLS helper separately. The guarded routes and importer require the ninth migration; Free Tier production AI activation requires the tenth. A database with eight migrations is incompatible with these routes.
 
 ## Existing database
 
@@ -49,7 +50,9 @@ The scripts deliberately pin their write targets. A new personal project is not 
 For local testing use `http://127.0.0.1:3000` as the Site URL and allow the exact `/auth/confirm` URL on that origin. For production use only the permanent trusted HTTPS origin and corresponding callback. Keep email verification enabled. Configure [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for external recipients and verify inbox delivery. Disable link rewriting. Follow the [template guide](https://supabase.com/docs/guides/auth/auth-email-templates) to set Confirm signup.
 
 ```html
-<a href="{{ .SiteURL }}/auth/confirm#token_hash={{ .TokenHash }}">Confirm your email</a>
+<a href="{{ .SiteURL }}/auth/confirm#token_hash={{ .TokenHash }}"
+  >Confirm your email</a
+>
 ```
 
 The confirmation page reads the fragment after a deliberate click and clears it from history. Test fresh, expired and already-used links. A provider-generated test link exercises the exchange without verifying email delivery.

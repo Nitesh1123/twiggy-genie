@@ -16,7 +16,7 @@ export async function localCustomers(port = 0) {
   const files = readdirSync("supabase/migrations")
     .filter((x) => x.endsWith(".sql"))
     .sort();
-  assert.equal(files.length, 9);
+  assert.equal(files.length, 10);
   for (const [i, file] of files.entries()) {
     await db.exec(readFileSync("supabase/migrations/" + file, "utf8"));
     if (i >= 7) {
@@ -26,7 +26,7 @@ export async function localCustomers(port = 0) {
         await db.query(`select to_regprocedure('commerce_limit(uuid,text,uuid)') is not null guards,
      has_table_privilege('authenticated','orders','select') and has_table_privilege('authenticated','order_items','select')
      and has_table_privilege('authenticated','order_status_history','select') and to_regprocedure('commerce_read(uuid)') is not null history`);
-      assert.deepEqual(row, { guards: i === 8, history: true });
+      assert.deepEqual(row, { guards: i >= 8, history: true });
     }
   }
   const users = ["returning", "new", "other"].map((name) => ({

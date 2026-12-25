@@ -36,10 +36,25 @@ delete responseSchema.$schema;
 export function redact(text: string) {
   return text
     .replace(
-      /(?:bearer\s+|tg_|sb_secret_|AIza)\S+|[\w.+-]+@[\w.-]+|\b(?:\d[ -]?){10,}\b/gi,
+      /\b(?:bearer\s+|tg_|sb_secret_|sb_publishable_|AIza|AQ\.|gsk_|xai-|ghp_|sk-[\w-]{10,}|eyJ[\w-]+\.)\S+|[\w.+-]+@[\w.-]+|\b[a-z]{5}\d{4}[a-z]\b|(?:\+\d[\d\s()-]{8,}\d|\b(?:\d[ -]?){10,}\b)|\b[1-9]\d{5}\b/gi,
       "[private]",
     )
-    .replace(/\b(?:address|deliver to|my phone|password)\b.*/gi, "[private]");
+    .replace(
+      /\b(?:my\s+name\s+is|i\s+am\s+called|call\s+me)\s+[a-z]+(?:\s+(?!and\b|please\b|show\b|find\b|get\b|add\b|order\b|want\b|mujhe\b)[a-z]+){0,2}/gi,
+      "[private]",
+    )
+    .replace(
+      /\b(?:otp|cvv|pin\s*code|pincode|postal\s*code|aadhaar|aadhar|pan\s*(?:no\.?|number|card)|(?:debit|credit|card)\s*(?:no\.?|number)?|upi\s*(?:id)?)\b(?:\s*(?:is|:|#|-))?\s*[\w./-]{3,}/gi,
+      "[private]",
+    )
+    .replace(
+      /\b(?:flat|house|door|apt\.?|apartment)\s*(?:no\.?|number|#)?\s*\d[\w/-]*/gi,
+      "[private]",
+    )
+    .replace(
+      /\b(?:(?:my\s+)?(?:address|delivery\s+address|password|passcode)|deliver\s+to|my\s+(?:phone|mobile|email|contact))\b.*/gi,
+      "[private]",
+    );
 }
 export async function propose(
   message: string,

@@ -29,6 +29,8 @@ const copy: Record<string, string> = {
   provider_timeout: "The assistant timed out. Try your message again.",
   ai_unavailable:
     "The assistant is unavailable. Please try your message again later.",
+  rate_limit:
+    "Genie’s AI request limit has been reached. Wait a moment and try again, or review your cart directly.",
   interrupted:
     "The stream stopped. Check the cart and order before sending another message.",
   unavailable:
@@ -49,6 +51,7 @@ export function feedback(code: string): RejectionDetail {
       : [
             "provider_timeout",
             "ai_unavailable",
+            "rate_limit",
             "unavailable",
             "interrupted",
           ].includes(code)

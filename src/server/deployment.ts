@@ -17,12 +17,15 @@ export function checkDeployment(env: Record<string, string | undefined>) {
     env.SUPABASE_SECRET_KEY,
   ];
   const keys = [env.GEMINI_API_KEY, env.GEMINI_API_KEY_2];
+  const altKeys = [env.GROQ_API_KEY, env.GROK_API_KEY];
   if (
     env.SHOW_SAMPLE_MENU === "true" ||
+    altKeys.some(Boolean) ||
     Object.keys(env).some(
       (k) =>
-        /^NEXT_PUBLIC_.*(?:GEMINI|SUPABASE_SECRET|SERVICE_ROLE)/i.test(k) &&
-        env[k],
+        /^NEXT_PUBLIC_.*(?:GEMINI|GROQ|GROK|SUPABASE_SECRET|SERVICE_ROLE)/i.test(
+          k,
+        ) && env[k],
     )
   )
     reject();
@@ -50,11 +53,14 @@ export function checkDeployment(env: Record<string, string | undefined>) {
   const budget = env.TWIGGY_AI_DAILY_CALLS ?? "0";
   if (ai === "true") {
     const slot = env.GEMINI_KEY_SLOT || (keys[0] ? "1" : "2");
+    // Pin production to a single Free Tier key and model — no rotation or paid fallback.
     if (
+      keys.filter(Boolean).length !== 1 ||
       !/^[12]$/.test(slot) ||
       !/^[!-~]{24,}$/.test(keys[Number(slot) - 1] ?? "") ||
+      (env.GEMINI_MODEL && env.GEMINI_MODEL !== "gemini-3.1-flash-lite") ||
       !/^[1-9]\d{0,2}$/.test(budget) ||
-      Number(budget) > 500
+      Number(budget) > 100
     )
       reject();
   } else if (keys.some(Boolean) || (ai && ai !== "false") || budget !== "0")

@@ -180,6 +180,134 @@ it("honors the operator stop with the app flag on, leaving the provider and mete
     globalThis.fetch = original;
   }
 });
+it("enforces durable global 10 RPM, global 100/day ceiling, 16-table readiness, and pure-PII skip", async () => {
+  expect(
+    (
+      await db.query<{ ready: boolean }>(
+        "select public.eval_import_ready() ready",
+      )
+    ).rows[0].ready,
+  ).toBe(true);
+  const a = await identity(),
+    b = await identity(),
+    c = await identity();
+  await db.exec(
+    "reset role;delete from twiggy_private.requests;update twiggy_private.inference_gate set enabled=true;set role service_role",
+  );
+  vi.stubEnv("TWIGGY_AI_ENABLED", "true");
+  vi.stubEnv("TWIGGY_AI_DAILY_CALLS", "100");
+  vi.stubEnv("GEMINI_API_KEY", "synthetic_" + "x".repeat(30));
+  const original = globalThis.fetch;
+  const external = vi.fn(async () =>
+    Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: { parts: [{ text: '{"intent":"search","query":"rice"}' }] },
+        },
+      ],
+      usageMetadata: { promptTokenCount: 50, totalTokenCount: 70 },
+    }),
+  );
+  globalThis.fetch = async (input, init) => {
+    if (String(input).startsWith("https://generativelanguage.googleapis.com/"))
+      return external();
+    return original(input, init);
+  };
+  const send = async (authorization: string, message: string) => {
+    const res = await chat(
+      req("/api/chat", authorization, {
+        message,
+        requestId: crypto.randomUUID(),
+      }),
+    );
+    return JSON.parse((await res.text()).trim().split("\n").at(-1)!);
+  };
+  try {
+    // Seed 10 global inference calls within the last 10 seconds across two users.
+    await db.query(
+      "insert into twiggy_private.threads(owner_id) values($1),($2) on conflict do nothing",
+      [a.uid, b.uid],
+    );
+    await db.query(
+      "insert into twiggy_private.requests(owner_id,request_id,inference,finished,started) select $1,gen_random_uuid(),true,true,now()-interval '10 seconds' from generate_series(1,5)",
+      [a.uid],
+    );
+    await db.query(
+      "insert into twiggy_private.requests(owner_id,request_id,inference,finished,started) select $1,gen_random_uuid(),true,true,now()-interval '10 seconds' from generate_series(1,5)",
+      [b.uid],
+    );
+    // 11th global call within 1 minute from a third fresh user fails closed.
+    expect(await send(c.authorization, "find vegetarian dinner")).toMatchObject(
+      { type: "error", code: "rate_limit", usage: { calls: 0 } },
+    );
+    expect(external).toHaveBeenCalledTimes(0);
+
+    // Aging the 10 rows past 61 seconds restores admission.
+    await db.exec(
+      "reset role;update twiggy_private.requests set started=now()-interval '2 minutes';set role service_role",
+    );
+    expect(await send(c.authorization, "find vegetarian rice")).toMatchObject({
+      type: "snapshot",
+      usage: { calls: 1 },
+    });
+    expect(external).toHaveBeenCalledTimes(1);
+
+    // Fill global rolling 24h count to 100 across users a (50) and b (50), aged > 1 hour.
+    await db.exec(
+      "reset role;delete from twiggy_private.requests;set role service_role",
+    );
+    await db.query(
+      "insert into twiggy_private.requests(owner_id,request_id,inference,finished,started) select $1,gen_random_uuid(),true,true,now()-interval '2 hours' from generate_series(1,50)",
+      [a.uid],
+    );
+    await db.query(
+      "insert into twiggy_private.requests(owner_id,request_id,inference,finished,started) select $1,gen_random_uuid(),true,true,now()-interval '2 hours' from generate_series(1,50)",
+      [b.uid],
+    );
+    // Fresh user c (0/50 personal) is still blocked by the durable 100/day global ceiling.
+    expect(await send(c.authorization, "find vegetarian dinner")).toMatchObject(
+      { type: "error", code: "rate_limit", usage: { calls: 0 } },
+    );
+    // Even a direct RPC passing limit=500 is clamped to 100 by PostgreSQL.
+    const rid = crypto.randomUUID();
+    await db.query(
+      "select public.commerce_chat($1,'begin',$2,null,'{}'::jsonb)",
+      [c.uid, rid],
+    );
+    const clamped = await db.query<{ r: { failure?: string } }>(
+      "select public.commerce_chat($1,'meter',$2,null,'{\"limit\":500}'::jsonb) r",
+      [c.uid, rid],
+    );
+    expect(clamped.rows[0].r).toEqual({ failure: "rate_limit" });
+    await db.query(
+      "select public.commerce_chat($1,'finish',$2,null,'{}'::jsonb)",
+      [c.uid, rid],
+    );
+    expect(external).toHaveBeenCalledTimes(1);
+
+    // Pure-PII messages skip unpaid inference without spending quota or leaking raw details.
+    await db.exec(
+      "reset role;delete from twiggy_private.requests;set role service_role",
+    );
+    const pii = await send(
+      c.authorization,
+      "My address is 42 MG Road, Pune 411001, phone 9876543210",
+    );
+    expect(pii).toMatchObject({
+      type: "snapshot",
+      usage: { calls: 0, route: "rules" },
+    });
+    expect(external).toHaveBeenCalledTimes(1);
+    expect(await count("twiggy_private.requests where inference")).toBe(0);
+    expect(JSON.stringify(pii)).not.toMatch(/42 MG Road|411001|9876543210/);
+  } finally {
+    globalThis.fetch = original;
+    await db.exec(
+      "reset role;delete from twiggy_private.requests;set role service_role",
+    );
+  }
+});
 it("previews retirement without deleting and preserves customer, live and recently active identities", async () => {
   const old = await identity(),
     live = await identity(),
