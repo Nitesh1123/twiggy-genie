@@ -4,6 +4,8 @@
 
 Hosted Day 4 uses rules with Gemini disabled. The owner verified one external signup through SMTP confirmation and login. Orders are simulated. Use your own isolated test profile for connected steps. Keep email links, personal details and credentials off-screen. A local guest preview and the linked tests provide an alternative when you have no account or no kitchen is open.
 
+On a build with migration 11, select **New Chat** after reviewing a basket. Check that the messages clear and the basket stays. Reopen the previous chat from **History** and request a fresh preview before checkout. Show deletion only with a disposable chat.
+
 1. **0:00–1:00 · Preferences.** Open **Try guardrails**. Change a dietary constraint and inspect excluded examples. Explain why the six sample dishes differ from the connected catalog. A saved tab draft still needs explicit profile submission.
 2. **1:00–2:00 · Identity and memory.** Sign in. A new customer completes a profile before entering the workspace. Returning customers can review deliveries at current prices. If the history is empty, show [how delivered orders are selected](../src/server/personalization/history.ts). Pausing history preserves the underlying orders. Review alone never adds a dish.
 3. **2:00–3:00 · Discovery.** Ask for vegetarian options in your saved city, then request something cheaper. Compare a ₹150 item ceiling with a ₹400 order limit. Show [how city and dish terms are separated](../src/server/agent/search-language.ts) and [the discovery tests](../tests/integration/discovery-context.test.ts). Optional dictation creates an editable draft. Inspect it before pressing Send.

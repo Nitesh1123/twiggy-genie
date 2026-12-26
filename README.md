@@ -41,7 +41,7 @@ npm run dev -- --hostname 127.0.0.1 --port 3000
 
 Open [the home page](http://127.0.0.1:3000). Choose **Try guardrails** to open [/preferences](http://127.0.0.1:3000/preferences). No login is needed to change a budget, compare Matches and Excluded or save a tab-local draft. The six sample dishes are separate from the official catalog.
 
-For connected testing, follow the [database runbook](docs/SUPABASE.md) first. A fresh project needs **ten migrations** (nine for rules-only hosted routes plus `20261225160000_free_tier_ai_guards.sql` for Free Tier inference quotas). An existing database may have identical SQL registered under different timestamps. Reconcile its ledger before applying anything. Copy [.env.example](.env.example) to `.env.local` only if absent, configure a dedicated test project and restart Next.
+For connected testing, follow the [database runbook](docs/SUPABASE.md) first. A fresh project needs **eleven migrations**. Apply `20261226150000_conversation_history.sql` after the quota migration and before releasing this version. An existing database may have identical SQL registered under different timestamps. Reconcile its ledger before applying anything. Copy [.env.example](.env.example) to `.env.local` only if absent, configure a dedicated test project and restart Next.
 
 | Variable                                                                   | Purpose                                                                                     |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |

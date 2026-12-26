@@ -5,7 +5,7 @@ Use a dedicated project for development and a separate project for evaluation. N
 ## Fresh project
 
 1. Create an empty authorized Supabase project. Enable the Data API and automatic RLS. Keep automatic Data API grants to new tables off. Use a new checkout with no existing project link or development settings. Confirm the organization, region and reference independently and check for existing tables, Auth users and migration history. If anything already exists, follow the reconciliation procedure below.
-2. Review the [SQL files](../supabase/migrations/) in the following order. A new project needs all ten. Use an authenticated Supabase CLI with a verified project target and preview the pending set before applying. The commands below use CLI 3.7.0 syntax. Use the official interactive login and secure credential prompts. Never pass database passwords in commands.
+2. Review the [SQL files](../supabase/migrations/) in the following order. A new project needs all eleven. Use an authenticated Supabase CLI with a verified project target and preview the pending set before applying. The commands below use CLI 3.7.0 syntax. Use the official interactive login and secure credential prompts. Never pass database passwords in commands.
 
 ```sh
 npx --yes supabase@3.7.0 login
@@ -28,8 +28,11 @@ npx --yes supabase@3.7.0 db push --remote --dry-run
 | 20261221174356 | agent_sessions      | Private threads, requests, turn leases and inference metering                                     |
 | 20261223104100 | deployment_guards   | Admission limits, stream tickets, inference gate, evaluator retirement and guarded catalog import |
 | 20261225160000 | free_tier_ai_guards | Durable global 10 RPM, global 100/24h clamp and per-user 50/24h inference quotas                  |
+| 20261226150000 | conversation_history | Owner-scoped chat history, title backfill and invalidation of pending chat approvals on switch |
 
-Check all 12 public and four private tables for RLS. Review grants and policies, including service-only RPCs, browser-role denials and the private operator routines. Confirm the inference gate is disabled. Check the managed RLS helper separately. The guarded routes and importer require the ninth migration; Free Tier production AI activation requires the tenth. A database with eight migrations is incompatible with these routes.
+Apply migration 11 once before rolling out the conversation UI. Schedule the thread alteration and title backfill for low traffic. Verify that a test customer can start, reopen and delete a chat while retaining their basket. Check that a previous preview cannot authorize checkout after switching. The importer readiness probe alone does not cover history.
+
+Check all 12 public and five private tables for RLS. Review grants and policies, including service-only RPCs, browser-role denials and the private operator routines. Confirm the inference gate is disabled. Check the managed RLS helper separately. The guarded routes and importer require the ninth migration; Free Tier production AI activation requires the tenth. A database with eight migrations is incompatible with these routes.
 
 ## Existing database
 
