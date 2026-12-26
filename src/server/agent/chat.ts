@@ -1,13 +1,15 @@
 import "server-only";
 import type { Message, Emit, Usage, RejectionDetail } from "@/lib/chat";
+import type { Cart } from "@/lib/commerce";
 import type { ChatTurn } from "@/components/ordering/types";
 import { feedback, DetailedError } from "./feedback";
-import { session } from "./session";
+import { session, type State } from "./session";
 import { ChatError, connect } from "./mcp";
 import { respond, snapshot, visibleCart } from "./ordering";
 import { cartAnswer } from "./questions";
 import { agrees, explicit, plan } from "./planner";
 import { hints, propose, redact } from "./provider";
+import { read } from "@/server/commerce/store";
 import { refreshMemoryOptions } from "../personalization/review";
 
 const previewWords = new Set(
@@ -23,7 +25,7 @@ export async function latest(uid: string, signal: AbortSignal) {
     const cart = visibleCart(state, await tools.call("view", {}));
     if (state.order)
       state.order = await tools.call("track", { orderId: state.order.orderId });
-    return await snapshot(id, state, tools, cart);
+    return await snapshot(uid, id, state, tools, cart);
   } finally {
     await tools.close();
   }
@@ -44,6 +46,13 @@ export async function runTurn(
     clarification: false,
   };
   const { id, state } = context;
+  const initialState: State = structuredClone(state);
+  delete initialState.pending;
+  const startOrderKey = state.order
+    ? `${state.order.orderId}:${state.order.status}`
+    : null;
+  let startRevision: number | undefined;
+  let latestCart: Cart | undefined;
   let finished = false;
   let phase: NonNullable<Usage["applicationFailure"]> = "planning";
   let tools: Awaited<ReturnType<typeof connect>> | undefined;
@@ -146,8 +155,12 @@ export async function runTurn(
     usage.resolvedIntent =
       typeof control === "string" ? control : (input.action?.type ?? p.intent);
     phase = "commerce";
+    if (signal.aborted) throw new ChatError("interrupted");
     tools = await connect(uid, signal, emit);
     let cart = visibleCart(state, await tools.call("view", {}));
+    startRevision = cart.revision;
+    latestCart = cart;
+    if (signal.aborted) throw new ChatError("interrupted");
     const turn: ChatTurn = {
       role: "assistant",
       id: crypto.randomUUID(),
@@ -164,6 +177,7 @@ export async function runTurn(
       const previousOptions = state.options;
       const previousMemory = state.memoryRef;
       cart = await respond(uid, input, state, tools, cart, turn, p);
+      latestCart = cart;
       if (
         state.options !== previousOptions &&
         state.memoryRef === previousMemory
@@ -202,26 +216,63 @@ export async function runTurn(
               { id: "keep_cart", label: "Keep cart" },
               { id: "edit_budget", label: "Review budget" },
             ]
-          : [{ id: "refresh_cart", label: "Refresh cart" }];
+          : rejection.code === "stale_choice"
+            ? [
+                {
+                  id: "fresh_search",
+                  label: "Find fresh options",
+                  prompt: "Show dishes that match my saved preferences",
+                },
+                { id: "refresh_cart", label: "Refresh cart" },
+              ]
+            : rejection.code === "closed"
+              ? [
+                  {
+                    id: "fresh_search",
+                    label: "Find open kitchens",
+                    prompt: "Show open restaurants right now",
+                  },
+                  { id: "refresh_cart", label: "Refresh cart" },
+                ]
+              : ["diet", "allergen", "unknown_safety"].includes(rejection.code)
+                ? [
+                    {
+                      id: "fresh_search",
+                      label: "Find matching dishes",
+                      prompt: "Show dishes that match my saved preferences",
+                    },
+                    { id: "edit_preferences", label: "Review preferences" },
+                  ]
+                : [{ id: "refresh_cart", label: "Refresh cart" }];
     }
+    if (signal.aborted) throw new ChatError("interrupted");
+    const live = await read(uid);
     if ("includeBalance" in p && p.includeBalance && p.intent !== "cart") {
       const primary = turn.content;
-      cartAnswer(cart, { intent: "balance" }, state, turn);
+      cartAnswer(
+        cart,
+        { intent: "balance" },
+        state,
+        turn,
+        undefined,
+        live.profile.budget_paise,
+      );
       turn.content = primary + " " + turn.content;
     }
     if (usage.providerFailure)
       turn.content = "AI is unavailable. I used local filters. " + turn.content;
-    const view = await snapshot(id, state, tools, cart);
-    usage.tools = tools.steps.map((s) => s.toolName);
-    usage.latencyMs = Date.now() - start;
-    usage.clarification = !!(
-      turn.clarificationOptions || turn.clarificationChoices
-    );
     state.turns.push(
       { role: "user", content: redacted, id: input.requestId },
       turn,
     );
     state.turns = state.turns.slice(-24);
+    const view = await snapshot(uid, id, state, tools, cart, live);
+    usage.tools = tools.steps.map((s) => s.toolName);
+    usage.latencyMs = Date.now() - start;
+    usage.clarification = !!(
+      turn.clarificationOptions || turn.clarificationChoices
+    );
+    if (signal.aborted) throw new ChatError("interrupted");
     phase = "persistence";
     await session(uid, "finish", input, state);
     finished = true;
@@ -231,13 +282,56 @@ export async function runTurn(
     emit({
       type: "snapshot",
       rejection,
-      snapshot: { ...view, turns: state.turns },
+      snapshot: view,
       usage,
     });
   } catch (e) {
     if (!finished) {
-      delete state.pending;
-      await session(uid, "finish", input, state).catch(() => {});
+      const mutated =
+        tools?.steps.some((s) =>
+          ["add_to_cart", "place_order", "cancel_order"].includes(s.toolName),
+        ) ?? false;
+      const cartChanged =
+        startRevision !== undefined &&
+        latestCart !== undefined &&
+        latestCart.revision !== startRevision;
+      const orderChanged =
+        (state.order
+          ? `${state.order.orderId}:${state.order.status}`
+          : null) !== startOrderKey;
+      const committed =
+        mutated || cartChanged || orderChanged
+          ? await read(uid).catch(() => null)
+          : null;
+      const committedRestaurant = committed?.lines.length
+        ? (committed.dishes.find((d) => d.id === committed.lines[0].item_id)
+            ?.restaurant_id ?? null)
+        : null;
+      const persisted: State = {
+        ...initialState,
+        ...(committed
+          ? {
+              cartRevision: committed.revision,
+              cartOrder: committed.lines.map((l) => l.item_id),
+              cartRestaurantId: committedRestaurant,
+            }
+          : cartChanged && latestCart
+            ? {
+                cartRevision: latestCart.revision,
+                cartOrder: latestCart.items.map((l) => l.itemId),
+                cartRestaurantId: latestCart.restaurantId,
+              }
+            : {}),
+        ...(orderChanged
+          ? {
+              order: state.order,
+              restaurant: state.restaurant,
+              venues: state.venues,
+            }
+          : {}),
+      };
+      delete persisted.pending;
+      await session(uid, "finish", input, persisted).catch(() => {});
     }
     usage.tools = tools?.steps.map((s) => s.toolName) ?? [];
     usage.latencyMs = Date.now() - start;

@@ -97,7 +97,14 @@ const prefs = {
 export const evalSchema = z.strictObject(prefs);
 export const profileSchema = z.strictObject({
   ...prefs,
-  address: z.string().trim().min(5).max(300),
+  address: z
+    .string()
+    .nullable()
+    .transform((value) => (value ?? "").trim())
+    .refine(
+      (value) =>
+        value.length === 0 || (value.length >= 5 && value.length <= 300),
+    ),
 });
 export type Preferences = z.infer<typeof evalSchema>;
 export type Profile = z.infer<typeof profileSchema>;

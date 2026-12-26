@@ -100,7 +100,7 @@ export interface ConversationalShellProps {
   onStopStream?: () => void;
   onRetryTurn?: (turnId: string) => void;
   onRetryBanner?: () => void;
-  onAddDish?: (dishId: string) => void;
+  onAddDish?: (dishId: string, source?: "meal") => void;
   onDishQuantityChange?: (dishId: string, next: number) => void;
   onSelectRestaurant?: (restaurantId: string) => void;
   onCartQuantityChange?: (itemId: string, next: number) => void;
@@ -445,9 +445,15 @@ export function ConversationalShell({
       }
     : undefined;
   const handleAddDish = onAddDish
+    ? (dishId: string, source?: "meal") => {
+        markFollowLatest();
+        onAddDish(dishId, source);
+      }
+    : undefined;
+  const handleAddMealDish = onAddDish
     ? (dishId: string) => {
         markFollowLatest();
-        onAddDish(dishId);
+        onAddDish(dishId, "meal");
       }
     : undefined;
   const handleSelectRestaurant = onSelectRestaurant
@@ -832,7 +838,7 @@ export function ConversationalShell({
                     : undefined
                 }
                 onSelectRestaurant={handleSelectRestaurant}
-                onAddDish={handleAddDish}
+                onAddDish={handleAddMealDish}
                 onDishQuantityChange={onDishQuantityChange}
                 onFindSimilar={
                   onFindSimilar

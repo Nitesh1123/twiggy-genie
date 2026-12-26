@@ -2,7 +2,7 @@ import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { privileged } from "@/server/config";
 import { z } from "zod";
-import { dietSchema } from "@/lib/preferences";
+import { dietSchema, type Diet } from "@/lib/preferences";
 import { codes, inputs, type Code } from "@/lib/commerce";
 
 export class Rejection extends Error {
@@ -131,6 +131,82 @@ export async function read(uid: string) {
   const state = snapshot.parse(await rpc("commerce_read", { uid }));
   if (!state.profile) return reject("profile_required");
   return { ...state, profile: state.profile };
+}
+// Server-only write path for validated customer profile updates when clearing
+// an optional address to SQL NULL (profiles.address CHECK allows NULL).
+export async function saveCustomerProfile(
+  uid: string,
+  profile: {
+    city: string;
+    address: string | null;
+    diet: Diet;
+    allergens: string[];
+    budget_paise: number;
+  },
+) {
+  const userId = z.uuid().parse(uid);
+  const db = serviceClient();
+  const { data: customer, error: ownerError } = await db
+    .from("app_users")
+    .select("id")
+    .eq("id", userId)
+    .eq("auth_id", userId)
+    .eq("kind", "customer")
+    .maybeSingle();
+  if (ownerError) reject("unavailable");
+  if (!customer) reject("forbidden");
+  const { error } = await db
+    .from("profiles")
+    .upsert({ ...profile, user_id: userId });
+  if (error) reject("unavailable");
+}
+// Best-effort clear of stale conversational budget limits after a profile
+// budget edit, honoring active thread leases via public.commerce_chat.
+export async function clearStaleThreadBudget(uid: string) {
+  if (!privileged) return;
+  const current = (await rpc("commerce_chat", {
+    uid,
+    cmd: "read",
+    rid: null,
+    thread: null,
+    payload: {},
+  })) as { state?: { criteria?: Record<string, unknown> }; failure?: string };
+  const criteria = current.state?.criteria;
+  if (
+    current.failure ||
+    !criteria ||
+    (criteria.budgetPaise === undefined &&
+      criteria.maxPricePaise === undefined &&
+      criteria.profileBudgetPaise === undefined)
+  )
+    return;
+  const rid = crypto.randomUUID();
+  const lease = (await rpc("commerce_chat", {
+    uid,
+    cmd: "begin",
+    rid,
+    thread: null,
+    payload: {},
+  })) as { state?: Record<string, unknown>; failure?: string };
+  if (lease.failure) return;
+  const nextCriteria = {
+    ...((lease.state?.criteria as Record<string, unknown> | undefined) ?? {}),
+  };
+  delete nextCriteria.budgetPaise;
+  delete nextCriteria.profileBudgetPaise;
+  delete nextCriteria.maxPricePaise;
+  const nextState: Record<string, unknown> = {
+    ...(lease.state ?? {}),
+    criteria: nextCriteria,
+  };
+  delete nextState.pending;
+  await rpc("commerce_chat", {
+    uid,
+    cmd: "finish",
+    rid,
+    thread: null,
+    payload: nextState,
+  });
 }
 export type State = Awaited<ReturnType<typeof read>>;
 export type Place = State["places"][number];

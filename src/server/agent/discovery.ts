@@ -130,15 +130,38 @@ export async function discover(
     !restaurantId &&
     !alternatives &&
     c.q &&
-    c.q !== "dessert"
+    c.q !== "dessert" &&
+    c.q !== "desserts"
   ) {
     const pool = await tools.call("search", {
       ...filters,
       openOnly: true,
       includeMenu: true,
     });
-    menus = nearbyDishes(pool.menus ?? [], c.q);
-    approximate = menus.length > 0;
+    const queryTokens = normalize(c.q).split(" ").filter(Boolean);
+    if (queryTokens.length >= 2) {
+      menus = (pool.menus ?? [])
+        .map((m) => ({
+          ...m,
+          items: m.items.filter((d) => {
+            const words = normalize(
+              [m.restaurant.name, m.restaurant.cuisine, d.name].join(" "),
+            )
+              .split(/\W+/)
+              .filter(Boolean);
+            return queryTokens.every((tok) =>
+              words.some(
+                (w) => w === tok || (tok.length >= 3 && w.startsWith(tok)),
+              ),
+            );
+          }),
+        }))
+        .filter((m) => m.items.length);
+    }
+    if (!menus.length) {
+      menus = nearbyDishes(pool.menus ?? [], c.q);
+      approximate = menus.length > 0;
+    }
   }
   const available = menus.filter(
     (m) =>
@@ -222,7 +245,7 @@ export async function discover(
     }
     clarify(
       turn,
-      (c.q === "dessert"
+      (c.q === "dessert" || c.q === "desserts"
         ? "I couldn’t find an open, eligible dessert"
         : c.dishCategory
           ? `I couldn’t find an open, eligible ${categoryLabel[c.dishCategory]}`

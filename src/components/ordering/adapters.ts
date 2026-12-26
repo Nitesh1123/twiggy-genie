@@ -424,6 +424,7 @@ const CART_SCOPED_CODES = new Set([
   "mixed_restaurants",
   "quantity_limit",
   "stale_cart",
+  "stale_choice",
   "empty_cart",
   "constraints_changed",
   "confirmation_invalid",
@@ -661,6 +662,27 @@ export function adaptWorkspaceFailure(
           label: "Browse dishes",
           prompt: "What is the cheapest suitable option?",
         },
+      ],
+    };
+  }
+
+  if (code === "stale_choice") {
+    return {
+      kind: "warning",
+      code,
+      scope: "cart",
+      title: "Earlier option expired",
+      message:
+        err.message ??
+        "Those options are from an earlier step. Search again to view current options before adding.",
+      detail: err.detail ?? "Your cart was not changed.",
+      actions: [
+        {
+          id: "fresh_search",
+          label: "Find matching dishes",
+          prompt: "Show dishes that match my saved preferences",
+        },
+        { id: "refresh_cart", label: "Refresh cart" },
       ],
     };
   }

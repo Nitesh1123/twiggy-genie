@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { eligibility, type Dish } from "@/lib/eligibility";
+import {
+  eligibility,
+  reevaluateRecommendation,
+  type Dish,
+} from "@/lib/eligibility";
 import { profileSchema, evalSchema, type Diet } from "@/lib/preferences";
 const prefs = {
   diet: "veg" as Diet,
@@ -17,12 +21,18 @@ const dish: Dish = {
 const check = (overrides: Partial<Dish>, diet: Diet = "veg") =>
   eligibility({ ...dish, ...overrides }, { ...prefs, diet }).eligible;
 describe("boundaries", () => {
-  it("normalizes profiles and requires an address only for customers", () => {
+  it("normalizes profiles and allows clearing optional customer address while rejecting short invalid values", () => {
     expect(evalSchema.parse(prefs).allergens).toEqual(["peanuts"]);
     expect(profileSchema.safeParse(prefs).success).toBe(false);
     expect(
       profileSchema.parse({ ...prefs, address: "  12 Main Road " }).address,
     ).toBe("12 Main Road");
+    expect(profileSchema.parse({ ...prefs, address: "" }).address).toBe("");
+    expect(profileSchema.parse({ ...prefs, address: "   " }).address).toBe("");
+    expect(profileSchema.parse({ ...prefs, address: null }).address).toBe("");
+    expect(profileSchema.safeParse({ ...prefs, address: "123" }).success).toBe(
+      false,
+    );
   });
   it.each([
     { city: " " },
@@ -78,5 +88,64 @@ describe("boundaries", () => {
     );
     expect(result.exclusions).toHaveLength(3);
     expect(result.eligible).toBe(false);
+  });
+
+  it("re-evaluates historical recommendation cards and never leaves Fits badges on incompatible dishes", () => {
+    const historicalMeat = {
+      id: "biryani",
+      name: "Chicken Biryani",
+      pricePaise: 25000,
+      kind: "meat" as const,
+      jain: false,
+      allergens: ["dairy"],
+      eligible: true,
+      isRestaurantOpen: true,
+      matches: ["Fits selected restrictions", "Within budget"],
+      exclusions: [],
+    };
+    const asVeg = reevaluateRecommendation(historicalMeat, {
+      diet: "veg",
+      allergens: [],
+      budgetPaise: 50000,
+    });
+    expect(asVeg.eligible).toBe(false);
+    expect(asVeg.matches).toEqual([]);
+    expect(asVeg.exclusions).toContain("Contains meat");
+
+    const asMilkAllergic = reevaluateRecommendation(historicalMeat, {
+      diet: "nonveg",
+      allergens: ["milk"],
+      budgetPaise: 50000,
+    });
+    expect(asMilkAllergic.eligible).toBe(false);
+    expect(asMilkAllergic.matches).toEqual([]);
+    expect(asMilkAllergic.exclusions.join(" ")).toMatch(/milk/i);
+
+    const overLoweredBudget = reevaluateRecommendation(historicalMeat, {
+      diet: "nonveg",
+      allergens: [],
+      budgetPaise: 20000,
+    });
+    expect(overLoweredBudget.eligible).toBe(false);
+    expect(overLoweredBudget.matches).toEqual([]);
+    expect(overLoweredBudget.exclusions.join(" ")).toMatch(/over budget/i);
+
+    const closedKitchen = reevaluateRecommendation(
+      { ...historicalMeat, isRestaurantOpen: false },
+      { diet: "nonveg", allergens: [], budgetPaise: 50000 },
+    );
+    expect(closedKitchen.eligible).toBe(false);
+    expect(closedKitchen.matches).toEqual([]);
+    expect(closedKitchen.exclusions.join(" ")).toMatch(/closed/i);
+
+    const stillCompatibleLowRemaining = reevaluateRecommendation(
+      historicalMeat,
+      { diet: "nonveg", allergens: [], budgetPaise: 50000 },
+      10000,
+    );
+    expect(stillCompatibleLowRemaining.eligible).toBe(true);
+    expect(stillCompatibleLowRemaining.matches).toEqual([
+      "Fits selected restrictions",
+    ]);
   });
 });

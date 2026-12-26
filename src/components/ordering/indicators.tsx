@@ -474,6 +474,22 @@ export function PreferenceStrip({
               )}
           </span>
         )}
+        {!hasNarrowerLimit &&
+          budgetScope?.remainingAllowancePaise !== null &&
+          budgetScope?.remainingAllowancePaise !== undefined &&
+          budgetScope.remainingAllowancePaise < 0 && (
+            <span className="ma-nums inline-flex items-center rounded-full bg-[var(--ma-error-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ma-error)]">
+              {rupees(Math.abs(budgetScope.remainingAllowancePaise))} over
+              budget
+            </span>
+          )}
+        {budgetScope?.itemLimitPaise !== null &&
+          budgetScope?.itemLimitPaise !== undefined &&
+          budgetScope.itemLimitPaise > 0 && (
+            <span className="ma-nums inline-flex items-center rounded-full border border-[#EAB965] bg-[var(--ma-turmeric-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ma-turmeric-ink)]">
+              Per-dish max {rupees(budgetScope.itemLimitPaise)}
+            </span>
+          )}
       </div>
 
       {onEditPreferences && (

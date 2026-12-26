@@ -1,9 +1,18 @@
 import type { Cart, Menu, Order } from "@/lib/commerce";
 import { canonical, normalize, rupees } from "@/lib/preferences";
+import {
+  commerceReasonLabel,
+  reevaluateRecommendation,
+} from "@/lib/eligibility";
 import { mentionedAllergens } from "./search-language";
-import { read } from "@/server/commerce/store";
+import { read, type State as CommerceState } from "@/server/commerce/store";
+import { check, tighten } from "@/server/commerce/catalog";
 import type { Message, Snapshot } from "@/lib/chat";
-import type { ChatTurn, OrderTrackingData } from "@/components/ordering/types";
+import type {
+  ChatTurn,
+  DishRecommendation,
+  OrderTrackingData,
+} from "@/components/ordering/types";
 import type { State } from "./session";
 import { ChatError, type Tools } from "./mcp";
 import {
@@ -23,8 +32,13 @@ import {
   termOf,
 } from "./references";
 import { cartAnswer, orderAnswer, fastest } from "./questions";
-import { pricedChange, rejectMatches } from "./feedback";
-import { allowance, guardIncrease, scopeQuestion } from "./spending";
+import { DetailedError, pricedChange, rejectMatches } from "./feedback";
+import {
+  allowance,
+  guardIncrease,
+  reconcileBudget,
+  scopeQuestion,
+} from "./spending";
 import { explicit, type Plan, merge } from "./planner";
 import { freshCatalog, review } from "../personalization/review";
 
@@ -72,15 +86,111 @@ export function visibleCart(state: State, cart: Cart): Cart {
     ),
   };
 }
+function reevaluateTurnCards(
+  turns: ChatTurn[],
+  live: CommerceState,
+  state: State,
+  cart: Cart,
+  spending: ReturnType<typeof allowance>,
+): ChatTurn[] {
+  const activeConstraints = tighten(cart.constraints, {
+    diet: state.criteria.lockedDiet,
+    allergens: state.criteria.allergens,
+    budgetPaise: spending.activeBudgetPaise,
+  });
+  const effectiveBudgetPaise =
+    spending.activeBudgetPaise ?? live.profile.budget_paise;
+  const effectiveAllergens = [
+    ...new Set([
+      ...live.profile.allergens,
+      ...(cart.constraints.allergens ?? []),
+      ...(state.criteria.allergens ?? []),
+    ]),
+  ];
+  return turns.map((turn) => {
+    if (!turn.recommendations?.length) return turn;
+    return {
+      ...turn,
+      recommendations: turn.recommendations.map((d) => {
+        const liveDish = live.dishes.find((item) => item.id === d.id);
+        const livePlace = liveDish
+          ? live.places.find((place) => place.id === liveDish.restaurant_id)
+          : undefined;
+        if (liveDish && livePlace) {
+          const reasons = check(live, livePlace, liveDish, activeConstraints);
+          if (reasons.length) {
+            return {
+              ...d,
+              kind: liveDish.kind,
+              jain: liveDish.jain,
+              allergens: liveDish.allergens,
+              isRestaurantOpen: livePlace.open,
+              eligible: false,
+              matches: [],
+              exclusions: reasons.map(commerceReasonLabel),
+            };
+          }
+          return {
+            ...d,
+            kind: liveDish.kind,
+            jain: liveDish.jain,
+            allergens: liveDish.allergens,
+            isRestaurantOpen: livePlace.open,
+            eligible: true,
+            matches: d.matches.filter(
+              (label) =>
+                !/within.*budget/i.test(label) ||
+                d.pricePaise <= (spending.remainingAllowancePaise ?? Infinity),
+            ),
+            exclusions: [],
+          };
+        }
+        const checked = reevaluateRecommendation(
+          d,
+          {
+            diet: activeConstraints.diet ?? live.profile.diet,
+            allergens: effectiveAllergens,
+            budgetPaise: effectiveBudgetPaise,
+          },
+          spending.remainingAllowancePaise,
+        );
+        const exclusions = checked.exclusions.length
+          ? checked.exclusions
+          : ["Outside your current delivery city or unavailable"];
+        return {
+          ...checked,
+          eligible: false,
+          matches: [],
+          exclusions,
+        };
+      }),
+    };
+  });
+}
+
+function findHistoricalCard(
+  turns: ChatTurn[],
+  itemId: string,
+): DishRecommendation | undefined {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const found = turns[i].recommendations?.find((d) => d.id === itemId);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 export async function snapshot(
+  uid: string,
   id: string,
   state: State,
   tools: Tools,
   cart: Cart,
+  commerceState?: CommerceState,
 ): Promise<Snapshot> {
   state.cartRevision = cart.revision;
   state.cartOrder = cart.items.map((l) => l.itemId);
   state.cartRestaurantId = cart.restaurantId;
+  const live = commerceState ?? (await read(uid));
   const seen = tools.displayMenu();
   const sameMenu =
     seen &&
@@ -122,12 +232,19 @@ export async function snapshot(
   )
     delete state.pending;
   const active = state.pending;
-  const spending = allowance(cart, state);
+  const spending = allowance(cart, state, live.profile.budget_paise);
+  const turns = reevaluateTurnCards(state.turns, live, state, cart, spending);
   return {
     conversationId: id,
-    turns: state.turns,
+    turns,
     ...spending,
-    cart: { ...cart, remainingBudgetPaise: spending.remainingAllowancePaise },
+    cart: {
+      ...cart,
+      remainingBudgetPaise:
+        spending.remainingAllowancePaise !== undefined
+          ? Math.max(0, spending.remainingAllowancePaise)
+          : cart.remainingBudgetPaise,
+    },
     cartItems,
     cartRestaurantName: m?.restaurant.name,
     approval: active?.phase ?? "none",
@@ -166,6 +283,8 @@ export async function respond(
   };
   if (input.revision !== undefined && input.revision !== cart.revision)
     stop("stale_cart");
+  const live = await read(uid);
+  reconcileBudget(state, live.profile.budget_paise);
   const revised =
     state.cartRevision !== undefined && state.cartRevision !== cart.revision;
   if (revised) delete state.lastLine;
@@ -204,11 +323,15 @@ export async function respond(
         return cart;
       }
       state.criteria = merge(state.criteria, plan);
+      if (state.criteria.budgetPaise !== undefined)
+        state.criteria.profileBudgetPaise = live.profile.budget_paise;
     } else if (pick.ref === "each" && a?.type === "choice") {
       state.criteria = merge(
         { ...state.criteria, budgetPaise: prior },
         { ...plan, budgetScope: "item" },
       );
+      if (state.criteria.budgetPaise === undefined)
+        delete state.criteria.profileBudgetPaise;
     }
     await discover(tools, state, turn, cart, undefined, plan.kitchen);
     turn.content =
@@ -266,7 +389,7 @@ export async function respond(
       p = { ...p, removal: pick.ref === "one" ? "one" : "line" };
   }
   if (!a && ["balance", "cart", "estimate"].includes(p.intent)) {
-    cartAnswer(cart, p, state, turn, pick?.ref);
+    cartAnswer(cart, p, state, turn, pick?.ref, live.profile.budget_paise);
     return cart;
   }
   if (!a && (p.intent === "placed" || p.intent === "payment")) {
@@ -516,13 +639,30 @@ export async function respond(
   if (a?.type === "starter") {
     state.criteria = merge(state.criteria, { intent: "search" });
     state.criteria.sort = a.sort === "cheap" ? "cheap" : undefined;
+    delete state.criteria.q;
     delete state.criteria.dishCategory;
+    delete state.criteria.spicy;
+    delete state.criteria.hottest;
+    delete state.criteria.minutes;
+    delete state.criteria.meal;
+    delete state.criteria.strictMeal;
+    delete state.criteria.maxPricePaise;
     await discover(tools, state, turn, cart);
+    if (
+      !cart.items.length &&
+      !state.options.length &&
+      live.places.length &&
+      live.places.every((place) => !place.open)
+    ) {
+      clarify(
+        turn,
+        "All listed restaurants in your city are closed right now. I kept your filters. Please try again later.",
+      );
+    }
     return cart;
   }
   const prior = state.criteria.budgetPaise;
-  const location = !a && p.city ? await read(uid) : undefined;
-  if (location && normalize(location.profile.city) !== p.city) {
+  if (!a && p.city && normalize(live.profile.city) !== p.city) {
     state.options = [];
     delete state.selected;
     clarify(
@@ -535,7 +675,7 @@ export async function respond(
     clarify(turn, "Your cart is empty. Which dish would you like to add?");
     return cart;
   }
-  if (!a && guardIncrease(cart, state, turn, p)) {
+  if (!a && guardIncrease(cart, state, turn, p, live.profile.budget_paise)) {
     // Asking about a new price must not discard a simultaneous exclusion.
     // A rejected raise is not a new discovery.
     state.criteria = merge(state.criteria, {
@@ -570,6 +710,8 @@ export async function respond(
       query: state.criteria.q,
       sort: state.criteria.sort,
     });
+    if (hard.budgetINR && hard.budgetScope !== "item")
+      state.criteria.profileBudgetPaise = live.profile.budget_paise;
     ask(
       state,
       turn,
@@ -593,8 +735,22 @@ export async function respond(
       p.intent === "add" ||
       p.intent === "update" ||
       p.intent === "substitute")
-  )
+  ) {
+    if (p.resetFilters) {
+      delete state.criteria.q;
+      delete state.criteria.dishCategory;
+      delete state.criteria.spicy;
+      delete state.criteria.hottest;
+      delete state.criteria.minutes;
+      delete state.criteria.meal;
+      delete state.criteria.strictMeal;
+      delete state.criteria.maxPricePaise;
+    }
     state.criteria = merge(state.criteria, p);
+    if (p.budgetINR && p.budgetScope !== "item")
+      state.criteria.profileBudgetPaise = live.profile.budget_paise;
+    reconcileBudget(state, live.profile.budget_paise);
+  }
   const c = state.criteria;
   if (a?.type === "menu" || browsing) {
     await discover(
@@ -605,8 +761,8 @@ export async function respond(
       a?.type === "menu" ? a.restaurantId : undefined,
       p.intent === "restaurants" ? "restaurants" : p.kitchen,
     );
-    if (browsing && p.meal && !cart.items.length && !state.options.length) {
-      const places = (location ?? (await read(uid))).places;
+    if (browsing && !cart.items.length && !state.options.length) {
+      const places = live.places;
       if (places.length && places.every((place) => !place.open)) {
         clarify(
           turn,
@@ -681,7 +837,56 @@ export async function respond(
       const best = Math.max(...displayed.map((d) => d.rating ?? -Infinity));
       matches = displayed.filter((d) => d.rating === best);
     }
-    if (id && !matches.length) return stop("not_found");
+    if (id && !matches.length) {
+      const historical =
+        a?.type === "add" ? findHistoricalCard(state.turns, id) : undefined;
+      if (!historical) return stop("not_found");
+      if (!historical.restaurantId)
+        throw new DetailedError({
+          code: "stale_choice",
+          scope: "cart",
+          message:
+            "This dish is from an earlier step and may be out of date. Search again to view current options before adding.",
+        });
+      let menu: Menu;
+      try {
+        menu = await tools.call("menu", {
+          restaurantId: historical.restaurantId,
+          diet: c.lockedDiet,
+          allergens: c.allergens,
+          budgetPaise: c.budgetPaise,
+        });
+      } catch (error) {
+        if (error instanceof ChatError && error.message === "not_found") {
+          throw new DetailedError({
+            code: "stale_choice",
+            scope: "cart",
+            message:
+              "That earlier dish isn’t available for your current city. Ask Genie for fresh options.",
+          });
+        }
+        throw error;
+      }
+      const dish = menu.items.find((x) => x.itemId === historical.id);
+      if (!menu.restaurant.open) return stop("closed");
+      if (!dish)
+        throw new DetailedError({
+          code: "stale_choice",
+          scope: "cart",
+          message:
+            "That earlier dish is no longer on the menu. Ask Genie for fresh options.",
+        });
+      if (!dish.eligible) return stop(dish.reasons[0] ?? "constraints_changed");
+      if (dish.pricePaise !== historical.pricePaise)
+        return stop("price_changed");
+      if (!matchesTime(dish, c)) return stop("constraints_changed");
+      throw new DetailedError({
+        code: "stale_choice",
+        scope: "cart",
+        message:
+          "This dish is from an earlier step and may be out of date. Search again to view current options before adding.",
+      });
+    }
     const term = termOf(p.target);
     const named =
       !id &&

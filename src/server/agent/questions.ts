@@ -16,18 +16,26 @@ export function cartAnswer(
   state: State,
   turn: ChatTurn,
   lineId?: string,
+  profileBudgetPaise?: number,
 ) {
   const { items, totalPaise: total, warnings } = cart;
   const { remainingAllowancePaise: left, activeBudgetPaise: limit } = allowance(
     cart,
     state,
+    profileBudgetPaise,
   );
   const remaining =
-    limit === undefined || total > limit
-      ? warnings.includes("budget") || limit !== undefined
+    limit === undefined
+      ? warnings.includes("budget")
         ? "Your cart is already over budget."
         : "I can’t verify your remaining budget."
-      : "You have " + rupees(left!) + " remaining in your order budget.";
+      : total > limit
+        ? "Your cart is " +
+          rupees(total - limit) +
+          " over your " +
+          rupees(limit) +
+          " order budget."
+        : "You have " + rupees(left!) + " remaining in your order budget.";
   const availability = warnings.includes("closed")
     ? " This restaurant is closed. Additions and checkout are unavailable. You can keep this cart, remove an item or find similar food elsewhere."
     : warnings.length

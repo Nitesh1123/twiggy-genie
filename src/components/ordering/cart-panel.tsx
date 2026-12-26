@@ -627,8 +627,8 @@ export function CartPanel({
   const derivedCartStateLine =
     feedback?.detail ??
     (isBudgetAlert && items.length > 0 && !messageAlreadyShowsTotal
-      ? remainingPaise !== undefined && remainingPaise >= 0
-        ? `Your cart is still ${rupees(totalPaise)} (${rupees(remainingPaise)} left in your ${rupees(budgetPaise!)} budget).`
+      ? remainingPaise !== undefined && remainingPaise >= 0 && resolvedBudget
+        ? `Your cart is still ${rupees(totalPaise)} (${rupees(remainingPaise)} left in your ${rupees(resolvedBudget.activeLimitPaise)} budget).`
         : `Your cart is still ${rupees(totalPaise)}.`
       : undefined);
 

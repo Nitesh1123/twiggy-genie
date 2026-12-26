@@ -172,6 +172,7 @@ export function Onboarding({
       try {
         const error = await saveProfile(validation.data);
         if (error) return setStatus(error);
+        setForm(validation.data);
         setBudgetDraft(null);
         if (draft && guestDraft() === raw) {
           try {
@@ -379,7 +380,12 @@ export function Onboarding({
                 </div>
 
                 <label className="grid gap-1.5 text-sm font-semibold text-[var(--ma-ink)]">
-                  <span>Delivery address</span>
+                  <span>
+                    Delivery address{" "}
+                    <span className="text-xs font-normal text-[var(--ma-muted)]">
+                      (optional)
+                    </span>
+                  </span>
                   <span className="relative block">
                     <House
                       size={17}
@@ -388,15 +394,24 @@ export function Onboarding({
                     />
                     <input
                       id="address"
-                      className="ma-field pl-10"
-                      required
+                      className={`ma-field pl-10 ${form.address ? "pr-11" : ""}`}
                       aria-invalid={invalid("address")}
                       autoComplete="street-address"
-                      placeholder="House no., street, area"
+                      placeholder="House no., street, area (optional)"
                       value={form.address}
                       maxLength={300}
                       onChange={(e) => change({ address: e.target.value })}
                     />
+                    {form.address && (
+                      <button
+                        type="button"
+                        aria-label="Clear delivery address"
+                        onClick={() => change({ address: "" })}
+                        className="absolute right-1 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-[var(--ma-muted)] transition-colors hover:bg-[var(--ma-paper)] hover:text-[var(--ma-ink)]"
+                      >
+                        <X size={15} aria-hidden="true" />
+                      </button>
+                    )}
                   </span>
                   {invalid("address") && (
                     <small
@@ -404,7 +419,7 @@ export function Onboarding({
                       className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-[var(--ma-error)]"
                     >
                       <AlertCircle size={14} aria-hidden="true" />
-                      <span>Enter at least 5 characters.</span>
+                      <span>Enter at least 5 characters, or leave blank.</span>
                     </small>
                   )}
                 </label>

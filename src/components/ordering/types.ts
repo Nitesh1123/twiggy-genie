@@ -48,6 +48,8 @@ export interface ActiveBudgetScope {
   profileBudgetPaise: number;
   /** Optional more restrictive conversational spending limit in integer paise. */
   conversationLimitPaise?: number | null;
+  /** Optional active per-dish ceiling in integer paise. */
+  itemLimitPaise?: number | null;
   /** Server-authoritative remaining allowance in integer paise. */
   remainingAllowancePaise?: number | null;
   /** Optional short label explaining the narrower limit (e.g. "Chat limit"). */

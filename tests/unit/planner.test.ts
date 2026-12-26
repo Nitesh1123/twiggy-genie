@@ -272,4 +272,49 @@ it("parses explicit dietary categories across English, Hindi and Hinglish withou
     dishCategory: undefined,
     avoid: ["eggs"],
   });
+
+  // FINAL-28: late-night phrases and built-in starter/recovery prompts never produce bogus queries
+  expect(plan("What should I eat right now?")).toMatchObject({
+    intent: "search",
+    query: undefined,
+  });
+  expect(plan("Show late night food")).toMatchObject({
+    intent: "search",
+    meal: "late_night",
+    query: undefined,
+  });
+  expect(plan("Late night non veg options")).toMatchObject({
+    intent: "search",
+    meal: "late_night",
+    diet: "nonveg",
+    dishCategory: "meat",
+    query: undefined,
+  });
+  expect(plan("Anything open late night")).toMatchObject({
+    intent: "search",
+    meal: "late_night",
+    query: undefined,
+  });
+  expect(plan("Midnight snacks")).toMatchObject({
+    intent: "search",
+    meal: "late_night",
+    query: undefined,
+  });
+  expect(plan("Show dishes that match my saved preferences")).toMatchObject({
+    intent: "search",
+    query: undefined,
+    resetFilters: true,
+  });
+  expect(plan("Popular meals under ₹500")).toMatchObject({
+    intent: "search",
+    query: undefined,
+    budgetINR: 500,
+  });
+  expect(plan("Jain-friendly dishes under ₹500")).toMatchObject({
+    intent: "search",
+    diet: "jain",
+    dishCategory: "jain",
+    query: undefined,
+    budgetINR: 500,
+  });
 });

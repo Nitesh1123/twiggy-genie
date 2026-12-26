@@ -130,6 +130,7 @@ export type Plan = Omit<Suggestion, "intent"> & {
   partySize?: number;
   dishCategory?: "meat" | "egg" | "veg" | "jain";
   lockedDiet?: Suggestion["diet"];
+  resetFilters?: boolean;
 };
 export function explicit(text: string) {
   const t = normalize(text)
@@ -388,10 +389,16 @@ function route(
   if (has("cart", "basket")) return "cart";
   if (ordinal || /^(?:the )?(?:spicy|mild|last) one$/.test(t)) return "select";
   if (currentKitchen.test(t)) return "search";
-  if (has("restaurant", "restaurants", "places")) return "restaurants";
+  if (
+    has("restaurant", "restaurants", "places") ||
+    /\bopen kitchens?\b/.test(t)
+  )
+    return "restaurants";
   if (
     forParty ||
     mealFor(t) ||
+    /^what (?:should|can|could) i eat\b/.test(t) ||
+    /\b(?:anything|something|what(?:'s|’s| is)) open\b/.test(t) ||
     has(
       "bina",
       "jain",
@@ -881,7 +888,10 @@ export function plan(text: string, suggested?: Suggestion): Plan {
             )
         : topic,
     );
-    query = named?.replace(/\s+ya\s+/g, " or ").replace(/^with /, "");
+    query = named
+      ?.replace(/\s+ya\s+/g, " or ")
+      .replace(/^with /, "")
+      .replace(/^desserts$/, "dessert");
   }
   const localOnly = ["restaurants", "constraints", "select", "cancel"].includes(
     intent,
@@ -918,6 +928,10 @@ export function plan(text: string, suggested?: Suggestion): Plan {
         intent,
         dishCategory,
         lockedDiet,
+        resetFilters:
+          /\b(?:match(?:es|ing)?|fit(?:s|ting)?)\s+(?:my\s+)?(?:saved\s+)?(?:preferences|profile)\b/.test(
+            t,
+          ) || undefined,
         kitchen,
         partySize: intent === "search" ? party?.size : undefined,
         city:
@@ -1009,6 +1023,7 @@ export function merge(prev: Criteria, p: Plan): Criteria {
       p.budgetINR && p.budgetScope !== "item"
         ? paise(p.budgetINR)
         : prev.budgetPaise,
+    profileBudgetPaise: prev.profileBudgetPaise,
     maxPricePaise:
       p.budgetINR && p.budgetScope === "item"
         ? Math.min(prev.maxPricePaise ?? Infinity, paise(p.budgetINR))

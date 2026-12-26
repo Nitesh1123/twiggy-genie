@@ -13,20 +13,62 @@ function cartLimit(cart: Cart) {
     ? undefined
     : cart.totalPaise + cart.remainingBudgetPaise;
 }
-export function allowance(cart: Cart, state: State) {
+function activeChatBudget(state: State, profileBudgetPaise?: number) {
+  const chat = state.criteria.budgetPaise;
+  if (chat === undefined) return undefined;
+  // A conversational limit created under an earlier saved profile budget is stale.
+  if (
+    profileBudgetPaise !== undefined &&
+    state.criteria.profileBudgetPaise !== undefined &&
+    state.criteria.profileBudgetPaise !== profileBudgetPaise
+  )
+    return undefined;
+  return chat;
+}
+export function reconcileBudget(state: State, profileBudgetPaise?: number) {
+  if (profileBudgetPaise === undefined) return;
+  if (state.criteria.budgetPaise !== undefined) {
+    const stale =
+      state.criteria.profileBudgetPaise !== undefined &&
+      state.criteria.profileBudgetPaise !== profileBudgetPaise;
+    if (stale) {
+      delete state.criteria.budgetPaise;
+      delete state.criteria.profileBudgetPaise;
+      delete state.criteria.maxPricePaise;
+    } else if (state.criteria.budgetPaise >= profileBudgetPaise) {
+      delete state.criteria.budgetPaise;
+      delete state.criteria.profileBudgetPaise;
+    }
+  }
+  if (
+    state.criteria.maxPricePaise !== undefined &&
+    state.criteria.maxPricePaise > profileBudgetPaise
+  )
+    delete state.criteria.maxPricePaise;
+}
+export function allowance(
+  cart: Cart,
+  state: State,
+  profileBudgetPaise?: number,
+) {
+  const profileCap = profileBudgetPaise ?? cartLimit(cart);
+  const chatBudget = activeChatBudget(state, profileBudgetPaise);
   const limit = Math.min(
-    cartLimit(cart) ?? Infinity,
+    profileCap ?? Infinity,
     cart.constraints.budgetPaise ?? Infinity,
-    state.criteria.budgetPaise ?? Infinity,
+    chatBudget ?? Infinity,
   );
   return {
     activeBudgetPaise: Number.isFinite(limit) ? limit : undefined,
-    remainingAllowancePaise: cart.warnings.includes("budget")
-      ? 0
-      : Number.isFinite(limit)
-        ? Math.max(0, limit - cart.totalPaise)
+    remainingAllowancePaise: Number.isFinite(limit)
+      ? limit - cart.totalPaise
+      : undefined,
+    itemLimitPaise:
+      state.criteria.maxPricePaise !== undefined &&
+      (profileBudgetPaise === undefined ||
+        state.criteria.maxPricePaise <= profileBudgetPaise)
+        ? state.criteria.maxPricePaise
         : undefined,
-    itemLimitPaise: state.criteria.maxPricePaise,
   };
 }
 
@@ -37,6 +79,7 @@ export function guardIncrease(
   state: State,
   turn: ChatTurn,
   p: Plan,
+  profileBudgetPaise?: number,
 ) {
   if (!p.budgetINR) return false;
   const requested = paise(p.budgetINR);
@@ -51,9 +94,15 @@ export function guardIncrease(
     );
     return true;
   }
-  const active = allowance(cart, state).activeBudgetPaise;
+  const active = allowance(cart, state, profileBudgetPaise).activeBudgetPaise;
   if (active === undefined || requested <= active) return false;
-  const cap = cartLimit(cart);
+  const cap =
+    cart.items.length && cart.constraints.budgetPaise !== undefined
+      ? Math.min(
+          profileBudgetPaise ?? cartLimit(cart) ?? Infinity,
+          cart.constraints.budgetPaise,
+        )
+      : (profileBudgetPaise ?? cartLimit(cart));
   if (cap === undefined || requested > cap || p.intent !== "constraints") {
     clarify(
       turn,

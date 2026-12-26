@@ -17,6 +17,7 @@ import type {
   WorkspaceBanner,
 } from "@/components/ordering/types";
 import { signOut } from "@/features/auth/actions";
+import { reevaluateRecommendation } from "@/lib/eligibility";
 import { outputs } from "@/lib/commerce";
 import type {
   Snapshot,
@@ -74,8 +75,9 @@ export function Workspace({
   const controller = useRef<AbortController | null>(null);
   const sync = useRef<AbortController | null>(null);
   const last = useRef<string | null>(null);
-  const load = useCallback(async () => {
-    if (controller.current) return;
+  const stopped = useRef(false);
+  const load = useCallback(async (): Promise<Snapshot | undefined> => {
+    if (controller.current) return undefined;
     sync.current?.abort();
     const abort = new AbortController();
     sync.current = abort;
@@ -85,15 +87,17 @@ export function Workspace({
         signal: abort.signal,
       });
       const data = await r.json();
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted) return undefined;
       if (!r.ok) {
         if (r.status === 401) setView(undefined);
         setBanner(problem(data.error.code));
-        return;
+        return undefined;
       }
       setView(data);
+      return data as Snapshot;
     } catch {
       if (!abort.signal.aborted) setBanner(problem("interrupted"));
+      return undefined;
     }
   }, []);
   useEffect(() => {
@@ -205,6 +209,26 @@ export function Workspace({
       }
       if (!complete) throw Error("interrupted");
     } catch (e) {
+      const userStopped = stopped.current;
+      stopped.current = false;
+      if (userStopped) {
+        controller.current = null;
+        const synced = await load();
+        const persisted = Boolean(
+          synced?.turns.some((t) => t.id === input.requestId),
+        );
+        setBanner({
+          kind: "warning",
+          code: "stopped",
+          scope: "workspace",
+          title: persisted ? "Response already finished" : "Response stopped",
+          message: persisted
+            ? "Your reply finished on the server just before Stop arrived. Latest messages and cart are shown."
+            : "Stopped before saving a reply. Your chat and cart are synced with the server.",
+          actions: [{ id: "dismiss", label: "Dismiss" }],
+        });
+        return;
+      }
       const code =
         e instanceof Error && /^[a-z_]+$/.test(e.message)
           ? e.message
@@ -235,6 +259,7 @@ export function Workspace({
       controller.current = null;
       await load();
     } finally {
+      stopped.current = false;
       controller.current = null;
       setDraft([]);
     }
@@ -247,14 +272,22 @@ export function Workspace({
       itemMeta: Object.fromEntries(view.cartItems.map((i) => [i.itemId, i])),
     });
   const preview = view?.orderPreview;
+  const profileBudgetPaise = Math.round(preferences.budgetRupees * 100);
+  const ceiling = Math.min(
+    view?.activeBudgetPaise ?? Infinity,
+    profileBudgetPaise,
+  );
   const turns: ChatTurn[] = (view?.turns ?? []).map((t) => ({
     ...t,
     recommendations: t.recommendations?.map((d) => ({
-      ...d,
-      matches: d.matches.filter(
-        (label) =>
-          label !== "Within budget" ||
-          d.pricePaise <= (view?.cart.remainingBudgetPaise ?? Infinity),
+      ...reevaluateRecommendation(
+        d,
+        {
+          diet: preferences.diet,
+          allergens: preferences.allergens,
+          budgetPaise: ceiling,
+        },
+        view?.remainingAllowancePaise,
       ),
       inCartQuantity: cart?.items.find((i) => i.itemId === d.id)?.quantity ?? 0,
     })),
@@ -282,11 +315,6 @@ export function Workspace({
       }),
     });
   const busy = !!draft.length;
-  const profileBudgetPaise = Math.round(preferences.budgetRupees * 100);
-  const ceiling = Math.min(
-    view?.activeBudgetPaise ?? Infinity,
-    profileBudgetPaise,
-  );
   const chips = starters(
     preferences,
     ceiling,
@@ -346,6 +374,7 @@ export function Workspace({
       budgetScope={{
         profileBudgetPaise,
         conversationLimitPaise: ceiling < profileBudgetPaise ? ceiling : null,
+        itemLimitPaise: view?.itemLimitPaise ?? null,
         remainingAllowancePaise: view?.remainingAllowancePaise,
         limitSourceLabel: "Order limit",
       }}
@@ -400,13 +429,17 @@ export function Workspace({
           });
         else void send(text);
       }}
-      onStopStream={() => controller.current?.abort()}
+      onStopStream={() => {
+        stopped.current = true;
+        controller.current?.abort();
+      }}
       onRetryBanner={retry}
       onRetryTurn={retry}
-      onAddDish={(itemId) => {
-        const meal = personalization?.timeOfDay?.dishes.find(
-          (d) => d.id === itemId,
-        );
+      onAddDish={(itemId, source) => {
+        const meal =
+          source === "meal"
+            ? personalization?.timeOfDay?.dishes.find((d) => d.id === itemId)
+            : undefined;
         void send(
           "Add this dish",
           meal

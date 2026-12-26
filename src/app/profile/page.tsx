@@ -39,7 +39,7 @@ export default async function ProfilePage({
         diet: data.diet,
         allergens: data.allergens,
         city: data.city,
-        address: data.address,
+        address: data.address ?? "",
         budget: data.budget_paise / 100,
       })
     : undefined;

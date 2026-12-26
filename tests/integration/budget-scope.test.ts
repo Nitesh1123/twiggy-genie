@@ -121,3 +121,57 @@ it("orders confirmed allergen and diet failures before price, without changing t
   expect(s.turns.at(-1)?.content).toMatch(/allerg/i);
   expect(s.turns.at(-1)?.content).toMatch(/diet/i);
 });
+it("clears stale conversational budgets after profile budget edits, preserves narrower limits on other edits, and never exceeds saved budget", async () => {
+  const { authorization, uid } = await identity(600);
+  const req = (body?: object) =>
+    new Request("http://localhost/api/chat", {
+      method: body ? "POST" : "GET",
+      headers: { authorization, "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  const read = async () => (await (await GET(req())).json()) as Snapshot;
+  const send = async (message: string, action?: Action) => {
+    const r = await POST(
+      req({ requestId: crypto.randomUUID(), message, action }),
+    );
+    const event = JSON.parse((await r.text()).trim().split("\n").at(-1)!);
+    expect(event.type, event.code).toBe("snapshot");
+    return event.snapshot as Snapshot;
+  };
+
+  // Intentional narrower conversational limit (₹300 < ₹600 saved)
+  await send("My total budget is ₹300");
+  expect(await read()).toMatchObject({
+    activeBudgetPaise: 30000,
+    remainingAllowancePaise: 30000,
+  });
+
+  // Non-budget profile edit (e.g. address) keeps the intentional narrower limit
+  await db.query("update profiles set address=$2 where user_id=$1", [
+    uid,
+    "15 Residency Road",
+  ]);
+  expect(await read()).toMatchObject({ activeBudgetPaise: 30000 });
+
+  // Editing saved profile budget to ₹900 clears stale pre-edit chat budget
+  await db.query("update profiles set budget_paise=90000 where user_id=$1", [
+    uid,
+  ]);
+  expect(await read()).toMatchObject({
+    activeBudgetPaise: 90000,
+    remainingAllowancePaise: 90000,
+  });
+
+  // Add ₹200 dish, then lower saved profile budget to ₹150: saved budget is never exceeded and remaining is signed negative
+  await send("Show dishes");
+  await send("Add this dish", { type: "add", itemId: "dal" });
+  await db.query("update profiles set budget_paise=15000 where user_id=$1", [
+    uid,
+  ]);
+  const lowered = await read();
+  expect(lowered.activeBudgetPaise).toBe(15000);
+  expect(lowered.remainingAllowancePaise).toBe(-5000);
+  expect(lowered.cart.remainingBudgetPaise).toBe(0);
+  const balance = await send("What is my balance?");
+  expect(balance.turns.at(-1)?.content).toMatch(/₹50 over your ₹150/i);
+});

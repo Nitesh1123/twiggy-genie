@@ -3,6 +3,8 @@ import {
   buildProfileAwareSuggestions,
   resolveBudgetDisplay,
 } from "../../../src/components/ordering/recovery";
+import { adaptWorkspaceFailure } from "../../../src/components/ordering/adapters";
+import { reevaluateRecommendation } from "../../../src/lib/eligibility";
 
 test.describe("08C recovery UX, profile-aware suggestions, and active budget scope", () => {
   test("builds readable profile-aware suggestions for all four diets and restrictive Jain ₹150 budget", () => {
@@ -60,5 +62,31 @@ test.describe("08C recovery UX, profile-aware suggestions, and active budget sco
     expect(savedOnly.hasNarrowerChatLimit).toBe(false);
     expect(savedOnly.activeLimitPaise).toBe(45000);
     expect(savedOnly.remainingPaise).toBe(26600);
+  });
+
+  test("maps stale historical card additions to actionable recovery and strips Fits badges on incompatible cards", () => {
+    const stale = adaptWorkspaceFailure({ code: "stale_choice" });
+    expect(stale.title).toBe("Earlier option expired");
+    expect(stale.scope).toBe("cart");
+    expect(stale.actions?.some((a) => a.id === "fresh_search")).toBe(true);
+
+    const card = reevaluateRecommendation(
+      {
+        id: "dish-1",
+        name: "Butter Chicken",
+        pricePaise: 32000,
+        kind: "meat",
+        jain: false,
+        allergens: ["milk"],
+        eligible: true,
+        isRestaurantOpen: true,
+        matches: ["Fits selected restrictions", "Within budget"],
+        exclusions: [],
+      },
+      { diet: "veg", allergens: ["peanuts"], budgetPaise: 50000 },
+    );
+    expect(card.eligible).toBe(false);
+    expect(card.matches).toEqual([]);
+    expect(card.exclusions).toContain("Contains meat");
   });
 });

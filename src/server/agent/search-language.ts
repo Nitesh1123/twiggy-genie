@@ -66,6 +66,8 @@ export const mealTerms: Record<MealPeriod, RegExp> = {
 export function mealFor(t: string): MealPeriod | undefined {
   if (/\b(breakfast|nashta|naashta|nasta)\b/.test(t)) return "breakfast";
   if (/\b(lunch|dopahar|dopehar)\b/.test(t)) return "lunch";
+  if (/\b(?:late night|midnight|after midnight|raat)\b/.test(t))
+    return "late_night";
   if (/\bsnacks?\b/.test(t)) return "evening_snacks";
   if (/\b(supper|dinner)\b/.test(t)) return "dinner";
 }
@@ -137,6 +139,16 @@ export function topic(t: string) {
       /\b(?:bhookh? lagi hai|aane wal[aie]|mil(?:ega|egi|enge) kya|dikhao do|dikhana)\b/g,
       " ",
     )
+    .replace(
+      /\b(?:that |which )?(?:match(?:es|ing)?|fit(?:s|ting)?)\s+(?:my\s+)?(?:saved\s+)?(?:preferences|profile)\b/g,
+      " ",
+    )
+    .replace(/\b(?:open\s+)?kitchens?\s+delivering\b/g, " ")
+    .replace(
+      /\b(?:what\s+(?:should|can|could)\s+i\s+eat|late\s+night|midnight|after\s+midnight|raat(?:\s+(?:ka|ke|ki))?)\b/g,
+      " ",
+    )
+    .replace(/\b(?:popular|friendly|delivering)\b/g, " ")
     .replace(
       /\b(?:lunch|supper|breakfast|snacks?|nashta|naashta|nasta|meals?|sirf|subah|shaam|dopahar|dopehar|acchi|achhi|si|sasti|saste|wala|wali|wale)\b/g,
       " ",

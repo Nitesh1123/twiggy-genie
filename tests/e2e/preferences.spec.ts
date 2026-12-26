@@ -45,11 +45,12 @@ test("shows actual matching and exclusion reasons, handles keyboard and empty st
   await expect(button("Matches 0")).toBeVisible();
   expect(errors).toEqual([]);
 });
-test("validates address, saves for this tab, resets and handles unconfigured auth", async ({
+test("validates address, allows clearing optional address, saves for this tab, resets and handles unconfigured auth", async ({
   page,
 }) => {
   await page.goto("/preferences");
   const save = page.getByRole("button", { name: "Save preferences" });
+  await page.locator("#address").fill("123");
   await save.click();
   await expect(page.locator("form").getByRole("alert")).toContainText(
     "at least 5",
@@ -67,6 +68,12 @@ test("validates address, saves for this tab, resets and handles unconfigured aut
   }
   await page.reload();
   await expect(page.locator("#address")).toHaveValue("Sample Road, 12");
+  await page.getByRole("button", { name: "Clear delivery address" }).click();
+  await expect(page.locator("#address")).toHaveValue("");
+  await save.click();
+  await expect(page.getByText(/Saved for this tab/)).toBeVisible();
+  await page.reload();
+  await expect(page.locator("#address")).toHaveValue("");
   await page.getByRole("button", { name: "Reset" }).click();
   await expect(page.locator("#address")).toHaveValue("");
   await page.getByRole("link", { name: "Sign in" }).click();
