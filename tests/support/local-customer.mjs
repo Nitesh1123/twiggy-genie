@@ -16,7 +16,7 @@ export async function localCustomers(port = 0) {
   const files = readdirSync("supabase/migrations")
     .filter((x) => x.endsWith(".sql"))
     .sort();
-  assert.equal(files.length, 10);
+  assert.equal(files.length, 11);
   for (const [i, file] of files.entries()) {
     await db.exec(readFileSync("supabase/migrations/" + file, "utf8"));
     if (i >= 7) {
@@ -139,6 +139,10 @@ export async function localCustomers(port = 0) {
       });
     }
     const user = tokens.get(req.headers.authorization?.slice(7));
+    if (path === "/auth/v1/logout" && req.method === "POST" && user) {
+      tokens.delete(req.headers.authorization.slice(7));
+      return send({});
+    }
     if (path === "/auth/v1/user" && user) {
       if (req.method === "PUT") {
         assert.deepEqual(Object.keys(body.data), ["twiggy_order_memory"]);
@@ -153,7 +157,7 @@ export async function localCustomers(port = 0) {
       const fn = path.split("/").pop();
       assert.match(
         fn,
-        /^commerce_(read|limit|cart|checkout|order|chat|release)$/,
+        /^commerce_(read|limit|cart|checkout|order|chat|release|history)$/,
       );
       const args = Object.keys(body).map((k, i) => {
         assert.match(k, /^[a-z_]+$/);

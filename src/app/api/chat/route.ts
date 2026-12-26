@@ -10,12 +10,19 @@ import { latest, runTurn } from "@/server/agent/chat";
 import { ChatError } from "@/server/agent/mcp";
 import { limit } from "@/server/limits";
 import { memoryRequest } from "@/server/personalization/intent";
+import { workspaceScope } from "@/server/auth/workspace";
 
 export const runtime = "nodejs";
 export const maxDuration = 45;
 export async function GET(request: Request) {
   try {
     const uid = await principal(request);
+    const scope = request.headers.get("x-twiggy-workspace");
+    if (scope !== null && scope !== workspaceScope(uid))
+      return Response.json(
+        { error: { code: "account_changed" } },
+        { status: 412, headers },
+      );
     const denied = await limit(uid, "read");
     if (denied) return denied;
     return Response.json(await latest(uid, request.signal), { headers });

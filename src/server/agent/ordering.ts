@@ -118,9 +118,13 @@ function reevaluateTurnCards(
           : undefined;
         if (liveDish && livePlace) {
           const reasons = check(live, livePlace, liveDish, activeConstraints);
+          // Never let an old card offer a different price from its original quote.
+          if (liveDish.price_paise !== d.pricePaise)
+            reasons.push("price_changed");
           if (reasons.length) {
             return {
               ...d,
+              pricePaise: liveDish.price_paise,
               kind: liveDish.kind,
               jain: liveDish.jain,
               allergens: liveDish.allergens,

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { currentAccount } from "@/server/auth/session";
+import { workspaceScope } from "@/server/auth/workspace";
 import { dietSchema } from "@/lib/preferences";
 import { Workspace } from "./workspace";
 
@@ -14,8 +15,11 @@ export default async function OrderPage() {
     .maybeSingle();
   if (error) throw Error("Could not load preferences");
   if (!data) redirect("/profile");
+  const scope = workspaceScope(user.userId);
   return (
     <Workspace
+      key={scope}
+      scope={scope}
       preferences={{
         city: data.city,
         address: data.address ?? undefined,

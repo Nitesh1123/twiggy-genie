@@ -54,6 +54,18 @@ export const chatInput = z.strictObject({
 });
 export type Message = z.infer<typeof chatInput>;
 export type Action = z.infer<typeof action>;
+export const historyCommand = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("new") }),
+  z.strictObject({ action: z.literal("open"), id: z.uuid() }),
+  z.strictObject({
+    action: z.literal("delete"),
+    id: z.uuid(),
+    confirmed: z.literal(true),
+  }),
+  z.strictObject({ action: z.literal("clear"), confirmed: z.literal(true) }),
+]);
+export type HistoryCommand = z.infer<typeof historyCommand>;
+export type ChatSummary = { id: string; title: string; updatedAt: string };
 export type MemoryAction = Extract<Action, { type: "memory" }>;
 export type Snapshot = {
   activeBudgetPaise?: number;

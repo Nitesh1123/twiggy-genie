@@ -31,7 +31,9 @@ export function AppHeader({
   return (
     <header className="sticky top-0 z-30 border-b border-[var(--ma-border)] bg-[#FFFDF9]/95 backdrop-blur-sm">
       <div className="wrap flex min-h-[64px] items-center justify-between gap-2 py-2 sm:min-h-[76px] sm:gap-3">
-        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+        <div
+          className={`flex min-w-0 items-center gap-3 sm:gap-4 ${rightSlot ? "max-sm:[&_a>span>span]:sr-only" : ""}`}
+        >
           <TwiggyWordmark href="/" size="md" />
           {statusLabel && (
             <span className="hidden items-center gap-1.5 rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] px-3 py-1 text-xs font-medium text-[var(--ma-muted)] lg:inline-flex">
@@ -47,7 +49,7 @@ export function AppHeader({
         {navItems && navItems.length > 0 && (
           <nav
             aria-label="Primary navigation"
-            className="hidden items-center gap-1 rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] p-1 md:flex"
+            className="hidden items-center gap-1 rounded-full border border-[var(--ma-border)] bg-[var(--ma-paper)] p-1 lg:flex"
           >
             {navItems.map((item) => (
               <Link
@@ -88,14 +90,16 @@ export function AppHeader({
             <form action={signOutAction}>
               <button
                 type="submit"
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[var(--ma-ink)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#3A3531] sm:px-5 sm:text-sm"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-[var(--ma-ink)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#3A3531] sm:px-5 sm:text-sm"
               >
                 <LogOut
                   size={15}
                   aria-hidden="true"
-                  className="hidden sm:inline"
+                  className={rightSlot ? "" : "hidden sm:inline"}
                 />
-                <span>Sign out</span>
+                <span className={rightSlot ? "max-sm:sr-only" : undefined}>
+                  Sign out
+                </span>
               </button>
             </form>
           ) : !account ? (
@@ -117,7 +121,7 @@ export function AppHeader({
       {navItems && navItems.length > 0 && (
         <nav
           aria-label="Mobile section navigation"
-          className="wrap flex items-center gap-1.5 border-t border-[#F0EAE0] py-1.5 md:hidden"
+          className="wrap flex items-center gap-1.5 border-t border-[#F0EAE0] py-1.5 lg:hidden"
         >
           {navItems.map((item) => (
             <Link

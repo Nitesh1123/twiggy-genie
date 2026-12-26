@@ -92,6 +92,7 @@ export interface ConversationalShellProps {
   budgetScope?: ActiveBudgetScope | null;
   suggestions?: readonly string[];
   headerNav?: AppHeaderNavItem[];
+  headerActions?: React.ReactNode;
   mobileNav?: MobileNavItem[];
   account?: boolean;
   signOutAction?: () => void | Promise<void>;
@@ -296,6 +297,7 @@ export function ConversationalShell({
   budgetScope = null,
   suggestions,
   headerNav,
+  headerActions,
   mobileNav,
   account = false,
   signOutAction,
@@ -726,6 +728,7 @@ export function ConversationalShell({
         account={account}
         signOutAction={signOutAction}
         navItems={headerNav}
+        rightSlot={headerActions}
         statusLabel={
           preferences.accountMode === "account"
             ? "Private account"

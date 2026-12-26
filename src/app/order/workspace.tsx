@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { starters } from "@/lib/starters";
 import { buildFindSimilarPrompt } from "@/components/ordering/memory";
 import { usePersonalization } from "./use-personalization";
+import { ConversationMenu } from "./conversation-menu";
 import { ConversationalShell } from "@/components/ordering/conversational-shell";
 import {
   adaptCart,
@@ -25,6 +26,7 @@ import type {
   ChatEvent,
   Message,
   RejectionDetail,
+  HistoryCommand,
 } from "@/lib/chat";
 
 function problem(code: string): WorkspaceBanner {
@@ -33,6 +35,8 @@ function problem(code: string): WorkspaceBanner {
     interrupted:
       "The stream stopped. Check your latest order and quantities before sending another message.",
     busy: "Your previous request is still processing. Refresh in a moment.",
+    not_found:
+      "This chat changed in another tab. Check your current chat before continuing.",
     rate_limit: "Genie’s request limit has been reached. Try again later.",
     constraints_changed:
       "This item no longer fits your current filters. Try a fresh search.",
@@ -55,12 +59,19 @@ function problem(code: string): WorkspaceBanner {
   });
 }
 export function Workspace({
+  scope,
   preferences,
 }: {
+  scope: string;
   preferences: ActivePreferenceSummary;
 }) {
   const router = useRouter();
+  const [access, setAccess] = useState<"checking" | "ready" | "failed">(
+    "checking",
+  );
   const [view, setView] = useState<Snapshot>();
+  const [changing, setChanging] = useState(false);
+  const active = useRef<string | undefined>(undefined);
   const [draft, setDraft] = useState<ChatTurn[]>([]);
   const [failures, setFailures] = useState<
     { thread: string; after?: string; user: ChatTurn; reply: ChatTurn }[]
@@ -76,40 +87,114 @@ export function Workspace({
   const sync = useRef<AbortController | null>(null);
   const last = useRef<string | null>(null);
   const stopped = useRef(false);
+  const resetChat = useCallback(() => {
+    active.current = undefined;
+    last.current = null;
+    setView(undefined);
+    setBanner(null);
+    setFailures([]);
+    setDraft([]);
+    setConnection("reconnecting");
+  }, []);
   const load = useCallback(async (): Promise<Snapshot | undefined> => {
-    if (controller.current) return undefined;
+    // Even during a stream, check the session on return to this tab. Only
+    // the active write may supply its resulting snapshot.
+    const writing = !!controller.current;
     sync.current?.abort();
     const abort = new AbortController();
     sync.current = abort;
     try {
       const r = await fetch("/api/chat", {
         cache: "no-store",
+        headers: { "x-twiggy-workspace": scope },
         signal: abort.signal,
       });
+      if (abort.signal.aborted) return undefined;
+      if (r.status === 401 || r.status === 412) {
+        controller.current?.abort();
+        resetChat();
+        setAccess("checking");
+        // Discard the old profile and router cache together with the chat.
+        window.location.reload();
+        return undefined;
+      }
       const data = await r.json();
       if (abort.signal.aborted) return undefined;
       if (!r.ok) {
-        if (r.status === 401) setView(undefined);
-        setBanner(problem(data.error.code));
+        setAccess("failed");
         return undefined;
       }
+      setAccess("ready");
+      if (writing) return undefined;
+      if (active.current && active.current !== data.conversationId) resetChat();
+      active.current = data.conversationId;
       setView(data);
       return data as Snapshot;
     } catch {
-      if (!abort.signal.aborted) setBanner(problem("interrupted"));
+      if (!abort.signal.aborted) setAccess("failed");
       return undefined;
     }
-  }, []);
+  }, [resetChat, scope]);
+  async function changeChat(command: HistoryCommand) {
+    if (!view || controller.current || changing || saving || draft.length)
+      return;
+    sync.current?.abort();
+    const abort = new AbortController();
+    controller.current = abort;
+    setChanging(true);
+    setBanner(null);
+    try {
+      const response = await fetch("/api/chat/history", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-twiggy-thread": view.conversationId,
+        },
+        body: JSON.stringify(command),
+        signal: abort.signal,
+      });
+      const result = await response.json();
+      if (abort.signal.aborted) return;
+      if (!response.ok) throw Error(result.error?.code ?? "interrupted");
+      if (result.id !== view.conversationId) resetChat();
+      controller.current = null;
+      await load();
+    } catch (error) {
+      if (abort.signal.aborted) return;
+      // The write may have committed even if its response was lost.
+      controller.current = null;
+      resetChat();
+      await load();
+      setBanner(
+        problem(error instanceof Error ? error.message : "interrupted"),
+      );
+    } finally {
+      if (controller.current === abort) controller.current = null;
+      setChanging(false);
+    }
+  }
   useEffect(() => {
     let mounted = true;
     const refresh = () => {
-      if (mounted) void load();
+      if (!mounted) return;
+      setAccess("checking");
+      void load();
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) refresh();
+    };
+    const visibility = () => {
+      if (!document.hidden && !document.hasFocus()) refresh();
     };
     queueMicrotask(refresh);
     window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", restore);
+    document.addEventListener("visibilitychange", visibility);
     return () => {
       mounted = false;
       window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", restore);
+      document.removeEventListener("visibilitychange", visibility);
       controller.current?.abort();
       sync.current?.abort();
     };
@@ -138,7 +223,8 @@ export function Workspace({
   }, [orderId, done]);
 
   async function send(message: string, action?: Action) {
-    if (controller.current || !view || draft.length || saving) return;
+    if (controller.current || changing || !view || draft.length || saving)
+      return;
     sync.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
@@ -332,8 +418,20 @@ export function Workspace({
     void load();
   };
   const retry = () => (last.current ? void send(last.current) : refresh());
-  return (
+  const shell = (
     <ConversationalShell
+      key={view?.conversationId ?? "loading"}
+      headerActions={
+        <ConversationMenu
+          active={view?.conversationId}
+          disabled={!view || busy || changing || saving}
+          change={changeChat}
+          onExpired={() => {
+            resetChat();
+            void load();
+          }}
+        />
+      }
       personalization={personalization}
       onTogglePersonalization={(enabled) => void toggle(enabled)}
       onReviewReorder={(order) =>
@@ -415,7 +513,9 @@ export function Workspace({
           : null
       }
       busy={busy}
-      composerDisabled={!view || saving || banner?.kind === "session_expired"}
+      composerDisabled={
+        !view || changing || saving || banner?.kind === "session_expired"
+      }
       streaming={busy}
       awaitingReply={!view && !banner}
       suggestions={chips}
@@ -477,5 +577,23 @@ export function Workspace({
         void send("Cancel my order", { type: "cancel", orderId: id })
       }
     />
+  );
+  return (
+    <>
+      {access === "checking" && (
+        <p className="wrap py-6" role="status">
+          Checking your account…
+        </p>
+      )}
+      {access === "failed" && (
+        <div className="wrap py-6" role="alert">
+          Could not verify your account.{" "}
+          <button className="min-h-11 underline" onClick={() => void load()}>
+            Retry
+          </button>
+        </div>
+      )}
+      <div className={access === "ready" ? "contents" : "hidden"}>{shell}</div>
+    </>
   );
 }
